@@ -10,22 +10,59 @@ import socket
 import ssl
 import http.client
 import urllib.parse
+import threading
+import queue
+import time
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 
 MAX_BYTES = 512 * 1024
 TIMEOUT = 3.5
+PAGE_TIMEOUT = 9.0
 MAX_REDIRECTS = 3
+_DNS_SLOTS = threading.BoundedSemaphore(3)
+
+
+def _getaddrinfo_with_timeout(host, port, timeout):
+    """Run platform DNS resolution in a bounded daemon thread.
+
+    socket.getaddrinfo() has no portable timeout argument. At most three resolver
+    calls may remain outstanding if the operating system resolver stalls.
+    """
+    if not _DNS_SLOTS.acquire(timeout=max(0.01, timeout)):
+        raise TimeoutError("DNS resolver capacity exhausted")
+
+    result_queue = queue.Queue(maxsize=1)
+
+    def resolve():
+        try:
+            result_queue.put((True, socket.getaddrinfo(
+                host, port, type=socket.SOCK_STREAM
+            )))
+        except BaseException as exc:
+            result_queue.put((False, exc))
+        finally:
+            _DNS_SLOTS.release()
+
+    worker = threading.Thread(target=resolve, name="news-dns-resolver", daemon=True)
+    worker.start()
+    try:
+        succeeded, result = result_queue.get(timeout=max(0.01, timeout))
+    except queue.Empty as exc:
+        raise TimeoutError("DNS resolution timed out") from exc
+    if not succeeded:
+        raise result
+    return result
 USER_AGENT = "Mozilla/5.0 (compatible; XiaozhiNewsMetadata/1.0)"
 
 
-def _resolve_public_addresses(host, port):
+def _resolve_public_addresses(host, port, timeout=TIMEOUT):
     """Resolve once; reject the host if ANY answer is not globally routable."""
     try:
         literal = ipaddress.ip_address(host)
         addresses = [literal]
     except ValueError:
-        records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        records = _getaddrinfo_with_timeout(host, port, timeout)
         addresses = [ipaddress.ip_address(item[4][0].split("%", 1)[0]) for item in records]
     # Normalize IPv4-mapped IPv6 before checking routability.
     normalized = [a.ipv4_mapped if getattr(a, "ipv4_mapped", None) else a for a in addresses]
@@ -35,7 +72,7 @@ def _resolve_public_addresses(host, port):
     return list(dict.fromkeys(str(address) for address in normalized))
 
 
-def _validate_target(url):
+def _validate_target(url, timeout=TIMEOUT):
     """Validate URL syntax and return parsed URL, host, port and pinned public IP."""
     try:
         parsed = urllib.parse.urlsplit(url)
@@ -52,7 +89,7 @@ def _validate_target(url):
         port = parsed.port or expected_port
         if port != expected_port:
             raise ValueError("URL scheme 与 Web 端口不匹配或使用了非标准端口")
-        addresses = _resolve_public_addresses(host, port)
+        addresses = _resolve_public_addresses(host, port, timeout)
         return parsed, host, port, addresses[0]
     except (ValueError, socket.gaierror, UnicodeError) as exc:
         raise ValueError("目标地址未通过安全检查：" + str(exc)) from exc
@@ -83,10 +120,10 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
             raise
 
 
-def _request_once(url):
-    parsed, host, port, pinned_ip = _validate_target(url)
+def _request_once(url, timeout=TIMEOUT):
+    parsed, host, port, pinned_ip = _validate_target(url, timeout)
     connection_type = _PinnedHTTPSConnection if parsed.scheme == "https" else _PinnedHTTPConnection
-    connection = connection_type(host, port, pinned_ip, TIMEOUT)
+    connection = connection_type(host, port, pinned_ip, timeout)
     path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
     headers = {
         "Host": parsed.netloc,
@@ -234,9 +271,13 @@ def _looks_like_access_challenge(body, title=""):
 def fetch_page_metadata(url):
     """Fetch one page and return metadata plus a coarse, non-sensitive fetch status."""
     current_url = url
+    deadline = time.monotonic() + PAGE_TIMEOUT
     try:
         for redirect_count in range(MAX_REDIRECTS + 1):
-            response, connection = _request_once(current_url)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("page fetch deadline exceeded")
+            response, connection = _request_once(current_url, timeout=remaining)
             try:
                 status_code = int(response.status)
                 content_type = (response.getheader("Content-Type") or "").lower()
@@ -307,6 +348,8 @@ def fetch_page_metadata(url):
                     metadata["fetch_status"] = "success"
             return metadata
         return {"fetch_status": "http_error", "final_url": current_url}
+    except TimeoutError as exc:
+        return {"fetch_status": "timeout", "fetch_error": type(exc).__name__}
     except Exception as exc:
         # Keep the error class for internal diagnostics; never expose URLs, response bodies or secrets.
         return {"fetch_status": "error", "fetch_error": type(exc).__name__}
@@ -323,7 +366,7 @@ def enrich_results(results, max_pages=3):
         enriched = {}
         for index, future in futures.items():
             try:
-                metadata = future.result(timeout=TIMEOUT + 2)
+                metadata = future.result(timeout=PAGE_TIMEOUT + 1)
             except Exception:
                 metadata = {}
             if metadata and (
