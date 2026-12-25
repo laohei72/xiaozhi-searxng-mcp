@@ -181,7 +181,7 @@ def _format_item(item: dict, rank: int) -> str:
     url = _item_url(item)
     if url:
         lines.append(f"   链接：{url}")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
     """Fetch current hot-list items on demand; nothing is persisted locally."""
@@ -242,7 +242,7 @@ def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
         )
 
     if shared:
-        output.append("\\n【多平台共同热点】（按覆盖平台数、榜单名次排序；相同标题只展示一次）")
+        output.append("\n【多平台共同热点】（按覆盖平台数、榜单名次排序；相同标题只展示一次）")
         ordered_shared = sorted(shared.values(), key=shared_priority)
         for index, entries in enumerate(ordered_shared, 1):
             source_labels = []
@@ -280,12 +280,12 @@ def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
         if entry["key"] not in shared
     )
     if unique_total:
-        output.append("\\n【各平台独有热点】（按平台分组，平台内沿用原榜单排名）")
+        output.append("\n【各平台独有热点】（按平台分组，平台内沿用原榜单排名）")
 
     for source_id in source_ids:
         name = PLATFORMS[source_id]
         if source_id in failures:
-            output.append(f"\\n【{name}】暂时无法获取：{failures[source_id]}")
+            output.append(f"\n【{name}】暂时无法获取：{failures[source_id]}")
             continue
         result = results[source_id]
         items = [
@@ -296,7 +296,7 @@ def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
             continue
         updated = result.get("updated_time")
         status_label = "（接口缓存结果）" if result.get("status") == "cache" else ""
-        header = f"\\n【{name}】{status_label}"
+        header = f"\n【{name}】{status_label}"
         if updated:
             header += f"榜单更新时间：{updated}"
         output.append(header)
@@ -308,5 +308,5 @@ def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
     if valid_count == 0:
         details = "；".join(f"{PLATFORMS[k]}：{v}" for k, v in failures.items())
         raise RuntimeError("没有获取到可用热榜数据" + (f"（{details}）" if details else ""))
-    return "\\n".join(line for line in output if line).strip()
+    return "\n".join(line for line in output if line).strip()
 
