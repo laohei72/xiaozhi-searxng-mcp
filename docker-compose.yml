@@ -87,6 +87,29 @@ services:
       SEARXNG_LANGUAGE: ${SEARXNG_LANGUAGE:-zh-CN}
       SEARXNG_MAX_RESULTS: ${SEARXNG_MAX_RESULTS:-8}
 
+
+  # ---------- 每日新闻自动发现：独立后台 worker ----------
+  # 仅负责定时采集并写入 SQLite；不向设备推送，不影响 MCP bridge。
+  news-worker:
+    image: xiaozhi-searxng-mcp:bridge
+    container_name: xiaozhi-news-worker
+    restart: unless-stopped
+    profiles: ["all"]
+    entrypoint: ["python", "-u", "-m", "news_digest.worker"]
+    environment:
+      SEARXNG_URL: ${SEARXNG_URL:-http://searxng:8080}
+      SEARXNG_FORMAT: json
+      SEARXNG_TIMEOUT: ${SEARXNG_TIMEOUT:-20}
+      SEARXNG_TOKEN: ${SEARXNG_TOKEN:-}
+      NEWS_DB_PATH: /data/news.db
+      NEWS_DISCOVERY_INTERVAL_MINUTES: ${NEWS_DISCOVERY_INTERVAL_MINUTES:-60}
+      NEWS_RESULTS_PER_QUERY: ${NEWS_RESULTS_PER_QUERY:-8}
+      TZ: Asia/Shanghai
+    volumes:
+      - news-data:/data
+    depends_on:
+      - searxng
+
   # ---------- 可选：自建 SearXNG（你已有则可删）----------
   searxng:
     image: searxng/searxng:latest
@@ -102,3 +125,6 @@ services:
       SEARXNG_SECRET: ${SEARXNG_SECRET:-change-me-to-a-random-string}
       TZ: Asia/Shanghai
     # ⚠️ readiness：settings.yml 的 search.formats 必须含 json，否则 API 403
+
+volumes:
+  news-data:
