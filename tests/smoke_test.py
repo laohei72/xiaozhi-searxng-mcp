@@ -126,6 +126,64 @@ def main():
     cited_out = s._fmt_results(cited_sample, limit=1)
     assert "引用媒体：路透社" in cited_out, cited_out
     assert "不代表转载该媒体报道" in cited_out, cited_out
+    # ---- 2.3 跨转载链接去重：只归并高置信同篇报道，保留每个页面版本 ----
+    dedup_results = [
+        {"url": "https://news.qq.com/a/20261225/001?utm_source=feed",
+         "title": "俄乌圣诞停火首日互指对方违规",
+         "content": "来源：路透社（via 腾讯新闻）",
+         "publishedDate": "2026-12-25"},
+        {"url": "https://www.8world.com/world/ukraine-12345",
+         "title": "俄乌圣诞停火首日互指对方违规",
+         "content": "Reuters via 8world",
+         "publishedDate": "2026-12-25"},
+        {"url": "https://sohu.com/a/999",
+         "title": "俄乌双方互相指责违反圣诞停火协议",
+         "content": "来源：路透社",
+         "publishedDate": "2026-12-25"},
+        {"url": "https://news.example/cited",
+         "title": "俄乌圣诞停火首日互指对方违规",
+         "content": "据路透社报道，双方互相指责",
+         "publishedDate": "2026-12-25"},
+        {"url": "https://news.example/next-day",
+         "title": "俄乌圣诞停火首日互指对方违规",
+         "content": "来源：路透社",
+         "publishedDate": "2026-12-26"},
+    ]
+    dedup_metadata = {
+        0: {"published": "2026-12-25T08:00:00+08:00", "author": "Reuters Staff"},
+        1: {"published": "2026-12-25T08:00:00+08:00", "author": "Reuters Staff"},
+        2: {"published": "2026-12-25T08:00:00+08:00", "author": "Reuters Staff"},
+        3: {"published": "2026-12-25T08:00:00+08:00", "author": "Reuters Staff"},
+        4: {"published": "2026-12-26T08:00:00+08:00", "author": "Reuters Staff"},
+    }
+    groups = s._deduplicate_news_results(dedup_results, dedup_metadata)
+    grouped_indices = [g["member_indices"] for g in groups]
+    assert [0, 1] in grouped_indices, grouped_indices
+    assert [2] in grouped_indices, "同一事件的不同标题不能仅凭主题合并"
+    assert [3] in grouped_indices, "内容引用不能当成转载"
+    assert [4] in grouped_indices, "不同发布日期不能仅凭标题和来源合并"
+
+    canonical_results = [
+        {"url": "https://origin.example/story?utm_source=one", "title": "原文标题"},
+        {"url": "https://mirror.example/copy", "title": "转载页面标题"},
+    ]
+    canonical_metadata = {
+        0: {"canonical": "https://origin.example/story?utm_campaign=x"},
+        1: {"canonical": "https://origin.example/story#section"},
+    }
+    canonical_groups = s._deduplicate_news_results(canonical_results, canonical_metadata)
+    assert len(canonical_groups) == 1 and canonical_groups[0]["member_indices"] == [0, 1], canonical_groups
+
+    dedup_output = s._fmt_results(
+        {"results": dedup_results[:2]}, limit=5,
+        page_metadata=dedup_metadata,
+        news_groups=[groups[0]],
+    )
+    assert "同篇报道的其他页面版本" in dedup_output, dedup_output
+    assert "https://www.8world.com/world/ukraine-12345" in dedup_output, dedup_output
+    assert "2026-12-25" in dedup_output, dedup_output
+    print("[5/9] 跨转载去重正确（同篇归并 / 同事件保留 / 引用不合并 / 日期冲突不合并）")
+
     print("[4/8] 新闻来源归属识别正确（明确转载 / 内容引用 / 普通提及区分）")
 
     # ---- 错误降级 ----
@@ -145,7 +203,7 @@ def main():
             f"mcp_config.json 的 {name} 硬编码了 SEARXNG_URL，"
             "会覆盖环境变量，请删除该键改用环境变量传入"
         )
-    print("[5/8] mcp_config.json 未硬编码 SEARXNG_URL")
+    print("[6/9] mcp_config.json 未硬编码 SEARXNG_URL")
 
     # ---- 桥接导入契约 ----
     # bridge.py 必须以 `from xiaozhi_mcp.pipe import main` 导入；
@@ -163,7 +221,7 @@ def main():
                 f"bridge.py 从 '{mod}' 导入 main，应为 'xiaozhi_mcp.pipe'"
                 "（包根不导出 main，会导致 MODE=bridge 启动即 ImportError）"
             )
-    print("[6/8] bridge.py 桥接导入路径正确（xiaozhi_mcp.pipe）")
+    print("[7/9] bridge.py 桥接导入路径正确（xiaozhi_mcp.pipe）")
 
     # ---- 网页元数据解析与 SSRF 防护 ----
     page_spec = importlib.util.spec_from_file_location("page_metadata_service", PAGE_METADATA_PATH)
@@ -238,7 +296,7 @@ def main():
     with patch.object(page, "fetch_page_metadata", return_value={"fetch_status": "blocked", "http_status": 403}):
         enriched_blocked = page.enrich_results([{"url": "https://news.example/article"}])
     assert enriched_blocked[0]["fetch_status"] == "blocked", enriched_blocked
-    print("[7/8] HTML/JSON-LD 解析与访问验证识别正确")
+    print("[8/9] HTML/JSON-LD 解析与访问验证识别正确")
     try:
         page._validate_target("http://127.0.0.1/")
         raise AssertionError("SSRF 防护未拒绝 loopback 地址")
@@ -336,7 +394,7 @@ def main():
         assert redirect_response_2.close.call_count == page.MAX_REDIRECTS + 1
         assert redirect_connection_2.close.call_count == page.MAX_REDIRECTS + 1
 
-    print("[8/8] SSRF 防护与重定向检查正确（DNS 固定 IP / 混合解析拒绝 / scheme-port 匹配 / HTTPS SNI / 重定向重新校验）")
+    print("[9/9] SSRF 防护与重定向检查正确（DNS 固定 IP / 混合解析拒绝 / scheme-port 匹配 / HTTPS SNI / 重定向重新校验）")
 
     print("\n全部冒烟测试通过 ✅")
 
