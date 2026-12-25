@@ -83,8 +83,8 @@ def main():
     assert "发布时间：未提供可确认日期" in out, "无效日期未安全降级"
     assert "网页声明发布者：Example News（网页元数据，未独立核实）" in out, "网页发布者标注缺失"
     assert "网页声明站点名称：Example Site（网页元数据）" in out, "Open Graph 站点名称标注缺失"
-    assert "网页声明发布时间：2026-10-12" in out, "网页声明发布时间提取失败"
-    assert "网页声明更新时间：2026-10-13" in out, "网页声明更新时间提取失败"
+    assert "网页声明发布时间：2026-10-12T08:30:00+08:00" in out, "网页声明发布时间或时区丢失"
+    assert "网页声明更新时间：2026-10-13T09:00:00+08:00" in out, "网页声明更新时间或时区丢失"
     assert "baidu/bing" not in out, "不应把多引擎命中显示为可信度信号"
     assert "无响应" in out, "引擎健康提示缺失"
     print("[3/7] 结果格式化正确（含网页声明媒体与发布时间）")
