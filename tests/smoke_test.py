@@ -201,7 +201,35 @@ def main():
             fake_context.wrap_socket.assert_called_once_with(raw_socket, server_hostname="news.example")
             conn.close()
 
-    print("[7/7] SSRF 防护正确（DNS 固定 IP / 混合解析拒绝 / HTTP 连接固定 / HTTPS SNI）")
+    # 重定向目标必须重新经过 _request_once 的安全校验流程。
+    redirect_response = Mock()
+    redirect_response.status = 302
+    redirect_response.getheader.return_value = "http://127.0.0.1/private"
+    redirect_response.close = Mock()
+    redirect_connection = Mock()
+    with patch.object(page, "_request_once", side_effect=[
+        (redirect_response, redirect_connection),
+        ValueError("目标地址未通过安全检查"),
+    ]) as request_once:
+        assert page.fetch_page_metadata("https://news.example/article") == {}
+        assert request_once.call_count == 2
+        request_once.assert_any_call("https://news.example/article")
+        request_once.assert_any_call("http://127.0.0.1/private")
+        redirect_response.close.assert_called_once()
+        redirect_connection.close.assert_called_once()
+
+    # 重定向次数达到上限后停止，不再请求下一跳。
+    redirect_response_2 = Mock()
+    redirect_response_2.status = 302
+    redirect_response_2.getheader.return_value = "/next"
+    redirect_connection_2 = Mock()
+    with patch.object(page, "_request_once", return_value=(redirect_response_2, redirect_connection_2)) as request_once:
+        assert page.fetch_page_metadata("https://news.example/article") == {}
+        assert request_once.call_count == page.MAX_REDIRECTS + 1
+        assert redirect_response_2.close.call_count == page.MAX_REDIRECTS + 1
+        assert redirect_connection_2.close.call_count == page.MAX_REDIRECTS + 1
+
+    print("[7/7] SSRF 防护与重定向检查正确（DNS 固定 IP / 混合解析拒绝 / scheme-port 匹配 / HTTPS SNI / 重定向重新校验）")
 
     print("\n全部冒烟测试通过 ✅")
 
