@@ -156,7 +156,44 @@ def main():
         raise AssertionError("SSRF 防护未拒绝非 HTTP(S) scheme")
     except ValueError:
         pass
-    print("[7/7] SSRF 基础防护正确（scheme / loopback）")
+
+    # DNS 解析结果必须全部为公网地址，并且返回固定连接 IP。
+    from unittest.mock import patch, Mock
+    public_record = (None, None, None, None, ("93.184.216.34", 0))
+    with patch.object(page.socket, "getaddrinfo", return_value=[public_record]):
+        parsed, host, port, pinned_ip = page._validate_target("https://example.com/news")
+        assert host == "example.com" and port == 443 and pinned_ip == "93.184.216.34"
+
+    private_record = (None, None, None, None, ("10.0.0.8", 0))
+    with patch.object(page.socket, "getaddrinfo", return_value=[public_record, private_record]):
+        try:
+            page._validate_target("https://mixed.example/")
+            raise AssertionError("混合公网/内网 DNS 结果未被拒绝")
+        except ValueError:
+            pass
+
+    # HTTP 连接必须把已验证 IP 传给 socket，而不是再次解析 hostname。
+    fake_socket = Mock()
+    with patch.object(page.socket, "create_connection", return_value=fake_socket) as connect:
+        conn = page._PinnedHTTPConnection("example.com", 80, "93.184.216.34", 1.0)
+        conn.connect()
+        connect.assert_called_once_with(("93.184.216.34", 80), 1.0)
+        conn.close()
+
+    # HTTPS 必须保留原始 hostname 作为 SNI/证书校验目标。
+    raw_socket, tls_socket = Mock(), Mock()
+    fake_context = Mock()
+    fake_context.wrap_socket.return_value = tls_socket
+    with patch.object(page.socket, "create_connection", return_value=raw_socket) as connect, \\
+         patch.object(page.ssl, "create_default_context", return_value=fake_context):
+        conn = page._PinnedHTTPSConnection("news.example", 443, "93.184.216.34", 1.0)
+        conn._context = fake_context
+        conn.connect()
+        connect.assert_called_once_with(("93.184.216.34", 443), 1.0)
+        fake_context.wrap_socket.assert_called_once_with(raw_socket, server_hostname="news.example")
+        conn.close()
+
+    print("[7/7] SSRF 防护正确（DNS 固定 IP / 混合解析拒绝 / HTTP 连接固定 / HTTPS SNI）")
 
     print("\n全部冒烟测试通过 ✅")
 
