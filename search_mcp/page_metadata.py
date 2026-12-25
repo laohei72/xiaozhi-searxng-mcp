@@ -201,25 +201,72 @@ def parse_html_metadata(html):
     return parser.result()
 
 
+def _looks_like_access_challenge(body, title=""):
+    """Detect common access-verification pages without attempting to bypass them."""
+    sample = (str(title) + " " + str(body)).lower()
+    markers = (
+        "cf-chl-",
+        "challenge-platform",
+        "checking your browser",
+        "verify you are human",
+        "verification required",
+        "complete the security check",
+        "unusual traffic",
+        "captcha",
+        "are you a robot",
+        "enable javascript and cookies to continue",
+        "automated requests",
+        "机器人验证",
+        "安全验证",
+        "访问验证",
+    )
+    return any(marker in sample for marker in markers)
+
+
 def fetch_page_metadata(url):
-    """Fetch one page; all failures degrade to empty metadata."""
+    """Fetch one page and return metadata plus a coarse, non-sensitive fetch status."""
     current_url = url
     try:
         for redirect_count in range(MAX_REDIRECTS + 1):
             response, connection = _request_once(current_url)
             try:
-                if response.status in (301, 302, 303, 307, 308):
+                status_code = int(response.status)
+                content_type = (response.getheader("Content-Type") or "").lower()
+                if status_code in (301, 302, 303, 307, 308):
                     location = response.getheader("Location")
                     if not location or redirect_count >= MAX_REDIRECTS:
-                        return {}
+                        return {
+                            "fetch_status": "http_error",
+                            "http_status": status_code,
+                            "content_type": content_type,
+                            "final_url": current_url,
+                        }
                     current_url = urllib.parse.urljoin(current_url, location)
                     # Next loop re-resolves, validates every DNS answer and pins the new socket.
                     continue
-                content_type = (response.getheader("Content-Type") or "").lower()
+
+                raw = response.read(MAX_BYTES + 1)[:MAX_BYTES]
+                if status_code in (401, 403, 429):
+                    return {
+                        "fetch_status": "blocked",
+                        "http_status": status_code,
+                        "content_type": content_type,
+                        "final_url": current_url,
+                    }
+                if status_code < 200 or status_code >= 300:
+                    return {
+                        "fetch_status": "http_error",
+                        "http_status": status_code,
+                        "content_type": content_type,
+                        "final_url": current_url,
+                    }
                 if "html" not in content_type and "xhtml" not in content_type:
-                    return {}
-                raw = response.read(MAX_BYTES + 1)
-                raw = raw[:MAX_BYTES]
+                    return {
+                        "fetch_status": "unsupported",
+                        "http_status": status_code,
+                        "content_type": content_type,
+                        "final_url": current_url,
+                    }
                 charset = "utf-8"
                 for part in content_type.split(";")[1:]:
                     if part.strip().lower().startswith("charset="):
@@ -228,12 +275,23 @@ def fetch_page_metadata(url):
             finally:
                 response.close()
                 connection.close()
+
             metadata = parse_html_metadata(html)
             metadata["final_url"] = current_url
+            metadata["http_status"] = status_code
+            metadata["content_type"] = content_type
+            if _looks_like_access_challenge(html, metadata.get("title", "")):
+                metadata["fetch_status"] = "blocked"
+                # Do not present challenge-page metadata as article metadata.
+                for key in ("publisher", "site_name", "author", "published", "modified", "canonical"):
+                    metadata[key] = ""
+            else:
+                metadata["fetch_status"] = "success"
             return metadata
-        return {}
-    except Exception:
-        return {}
+        return {"fetch_status": "http_error", "final_url": current_url}
+    except Exception as exc:
+        # Keep the error class for internal diagnostics; never expose URLs, response bodies or secrets.
+        return {"fetch_status": "error", "fetch_error": type(exc).__name__}
 
 
 def enrich_results(results, max_pages=3):
