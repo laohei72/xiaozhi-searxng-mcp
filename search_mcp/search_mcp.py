@@ -42,6 +42,8 @@ import urllib.request
 import urllib.error
 from datetime import date as _date
 
+from page_metadata import enrich_results
+
 # ---- 兼容 mcp 1.x / 2.x ----
 # 1.x: from mcp.server.fastmcp import FastMCP
 # 2.x: FastMCP 改名为 MCPServer（from mcp.server.mcpserver import MCPServer）
@@ -164,7 +166,7 @@ def _format_published_date(value) -> str:
         return ""
 
 
-def _fmt_results(data: dict, limit: int) -> str:
+def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
     """把 SearXNG 结果整理成给 LLM 的紧凑文本（越短越省 token、越快）。"""
     out_lines = []
 
@@ -198,8 +200,22 @@ def _fmt_results(data: dict, limit: int) -> str:
         published = _format_published_date(r.get("publishedDate"))
         source_label = _format_source_label(url)
         date_label = f"发布时间：{published}" if published else "发布时间：未提供可确认日期"
+        metadata = (page_metadata or {}).get(results.index(r), {})
+        metadata_lines = []
+        if metadata.get("publisher"):
+            metadata_lines.append(
+                f"网页声明发布者：{metadata['publisher']}（网页元数据，未独立核实）"
+            )
+        page_published = _format_published_date(metadata.get("published"))
+        page_modified = _format_published_date(metadata.get("modified"))
+        if page_published:
+            metadata_lines.append(f"网页声明发布时间：{page_published}")
+        if page_modified:
+            metadata_lines.append(f"网页声明更新时间：{page_modified}")
+        metadata_text = "".join(f"\\n   {item}" for item in metadata_lines)
         out_lines.append(
-            f"{count + 1}. {title}\n   {source_label}\n   {date_label}\n   {snippet}\n   {url}"
+            f"{count + 1}. {title}\\n   {source_label}\\n   {date_label}"
+            f"{metadata_text}\\n   {snippet}\\n   {url}"
         )
         count += 1
         if count >= limit:
@@ -263,7 +279,9 @@ def search_news(topic: str, limit: int = 5) -> str:
     _log(f"news: topic={topic!r} limit={limit}")
     try:
         data = searxng_query(topic, limit=limit, categories="news", time_range="week")
-        return _fmt_results(data, limit)
+        page_metadata = enrich_results(data.get("results") or [], max_pages=3)
+        _log(f"  -> fetched page metadata for {len(page_metadata)} result(s)")
+        return _fmt_results(data, limit, page_metadata=page_metadata)
     except Exception as e:  # noqa: BLE001
         _log(f"  !! error: {e!r}")
         return f"新闻搜索失败：{e}"
