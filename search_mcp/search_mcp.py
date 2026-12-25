@@ -230,6 +230,8 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
             metadata_lines.append(f"网页抓取状态：HTTP 请求失败{suffix}")
         elif fetch_status == "unsupported":
             metadata_lines.append("网页抓取状态：返回非 HTML 内容，未提取文章元数据")
+        elif fetch_status == "metadata_unavailable":
+            metadata_lines.append("网页抓取状态：已获取网页，但未识别到文章元数据（可能是验证页、动态页面或页面未提供结构化数据）")
         elif fetch_status == "error":
             metadata_lines.append("网页抓取状态：抓取失败，未取得文章元数据")
         if metadata.get("publisher"):
