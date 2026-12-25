@@ -30,6 +30,9 @@ BRIDGE_PATH = os.path.join(ROOT, "bridge.py")
 
 def load_module():
     """按文件路径加载模块 —— 不依赖 sys.path 与包结构，跨平台稳定。"""
+    module_dir = os.path.dirname(MODULE_PATH)
+    if module_dir not in sys.path:
+        sys.path.insert(0, module_dir)
     spec = importlib.util.spec_from_file_location("search_mcp_service", MODULE_PATH)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -134,7 +137,13 @@ def main():
     assert metadata["publisher"] == "测试媒体", metadata
     assert metadata["published"].startswith("2026-10-14"), metadata
     assert metadata["modified"].startswith("2026-10-15"), metadata
-    print("[6/7] HTML 与 JSON-LD 元数据解析正确")
+    jsonld_only = page.parse_html_metadata("""<html><head>
+    <script type="application/ld+json">{"@type":"BreadcrumbList","itemListElement":[]}</script>
+    <script type="application/ld+json">{"@type":"NewsArticle","publisher":{"name":"结构化媒体"},"datePublished":"2026-10-16"}</script>
+    </head></html>""")
+    assert jsonld_only["publisher"] == "结构化媒体", jsonld_only
+    assert jsonld_only["published"] == "2026-10-16", jsonld_only
+    print("[6/7] HTML 与多段 JSON-LD 元数据解析正确")
     try:
         page._validate_target("http://127.0.0.1/")
         raise AssertionError("SSRF 防护未拒绝 loopback 地址")
