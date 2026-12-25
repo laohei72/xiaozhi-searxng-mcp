@@ -152,6 +152,10 @@ def main():
          "title": "俄乌圣诞停火首日互指对方违规",
          "content": "来源：路透社",
          "publishedDate": "2026-12-26"},
+        {"url": "https://news.example/other-author",
+         "title": "俄乌圣诞停火首日互指对方违规",
+         "content": "来源：路透社",
+         "publishedDate": "2026-12-25"},
     ]
     dedup_metadata = {
         0: {"published": "2026-12-25T08:00:00+08:00", "author": "Reuters Staff"},
@@ -159,6 +163,7 @@ def main():
         2: {"published": "2026-12-25T08:00:00+08:00", "author": "Reuters Staff"},
         3: {"published": "2026-12-25T08:00:00+08:00", "author": "Reuters Staff"},
         4: {"published": "2026-12-26T08:00:00+08:00", "author": "Reuters Staff"},
+        5: {"published": "2026-12-25T08:00:00+08:00", "author": "Different Reporter"},
     }
     groups = s._deduplicate_news_results(dedup_results, dedup_metadata)
     grouped_indices = [g["member_indices"] for g in groups]
@@ -166,6 +171,7 @@ def main():
     assert [2] in grouped_indices, "同一事件的不同标题不能仅凭主题合并"
     assert [3] in grouped_indices, "内容引用不能当成转载"
     assert [4] in grouped_indices, "不同发布日期不能仅凭标题和来源合并"
+    assert [5] in grouped_indices, "作者信息冲突时不能合并"
 
     canonical_results = [
         {"url": "https://origin.example/story?utm_source=one", "title": "原文标题"},
@@ -186,6 +192,7 @@ def main():
     assert "同篇报道的其他页面版本" in dedup_output, dedup_output
     assert "https://www.8world.com/world/ukraine-12345" in dedup_output, dedup_output
     assert "2026-12-25" in dedup_output, dedup_output
+    assert "2026-12-25T08:00:00+08:00" in dedup_output, "转载页面的完整发布时间/时区未保留"
     print("[4/9] 新闻来源归属识别正确（明确转载 / 内容引用 / 普通提及区分）")
     print("[5/9] 跨转载去重正确（同篇归并 / 同事件保留 / 引用不合并 / 日期冲突不合并）")
 
