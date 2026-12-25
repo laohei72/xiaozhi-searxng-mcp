@@ -67,7 +67,8 @@ class _MetadataParser(HTMLParser):
         self.meta = {}
         self.title_parts = []
         self.in_title = False
-        self.jsonld_parts = []
+        self.jsonld_scripts = []
+        self.current_jsonld = []
         self.in_jsonld = False
         self.canonical = ""
 
@@ -85,19 +86,21 @@ class _MetadataParser(HTMLParser):
             self.canonical = attrs.get("href", "").strip()
         elif tag == "script" and "ld+json" in attrs.get("type", "").lower():
             self.in_jsonld = True
-            self.jsonld_parts = []
+            self.current_jsonld = []
 
     def handle_endtag(self, tag):
         if tag.lower() == "title":
             self.in_title = False
         elif tag.lower() == "script" and self.in_jsonld:
+            if self.current_jsonld:
+                self.jsonld_scripts.append("".join(self.current_jsonld))
             self.in_jsonld = False
 
     def handle_data(self, data):
         if self.in_title:
             self.title_parts.append(data)
         if self.in_jsonld:
-            self.jsonld_parts.append(data)
+            self.current_jsonld.append(data)
 
     def result(self):
         publisher = (
@@ -119,18 +122,21 @@ class _MetadataParser(HTMLParser):
         )
         author = self.meta.get("author", "")
 
-        if self.jsonld_parts:
+        for raw_jsonld in self.jsonld_scripts:
             try:
-                payload = json.loads("".join(self.jsonld_parts))
+                payload = json.loads(raw_jsonld)
                 nodes = payload if isinstance(payload, list) else [payload]
-                for node in nodes:
+                cursor = 0
+                while cursor < len(nodes):
+                    node = nodes[cursor]
+                    cursor += 1
                     if not isinstance(node, dict):
                         continue
                     graph = node.get("@graph", [])
                     if isinstance(graph, list):
                         nodes.extend(x for x in graph if isinstance(x, dict))
                     typ = node.get("@type", [])
-                    types = [typ] if isinstance(typ, str) else typ
+                    types = [typ] if isinstance(typ, str) else (typ or [])
                     if any(str(x).lower() in ("newsarticle", "article", "reportage news article")
                            for x in types):
                         pub = node.get("publisher", {})
@@ -149,7 +155,7 @@ class _MetadataParser(HTMLParser):
                             elif isinstance(auth, str):
                                 author = auth
             except (ValueError, TypeError):
-                pass
+                continue
 
         return {
             "title": " ".join(" ".join(self.title_parts).split())[:300],
