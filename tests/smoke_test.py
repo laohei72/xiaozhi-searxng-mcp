@@ -154,6 +154,7 @@ def main():
     </head></html>""")
     assert jsonld_only["publisher"] == "结构化媒体", jsonld_only
     assert jsonld_only["published"] == "2026-10-16", jsonld_only
+    from unittest.mock import patch, Mock
     publisher_link = page.parse_html_metadata(
         '<html><head><meta property="article:publisher" content="https://www.facebook.com/CNN"></head></html>'
     )
