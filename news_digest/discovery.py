@@ -15,10 +15,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+
+
+FRESHNESS_WINDOW = timedelta(hours=24)
+FUTURE_CLOCK_TOLERANCE = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,57 @@ class DiscoveryConfig:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _parse_published_datetime(value) -> datetime | None:
+    """Parse an explicit publication timestamp; never infer it from discovery time."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        numeric = float(value)
+        if numeric >= 1_000_000_000_000:
+            numeric /= 1000.0
+        if numeric < 1_000_000_000:
+            return None
+        try:
+            return datetime.fromtimestamp(numeric, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+
+    text = str(value).strip()
+    if not text:
+        return None
+    parsed = None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            parsed = parsedate_to_datetime(text)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        # SearXNG engines commonly return timezone-naive ISO values. Treat them
+        # consistently as UTC rather than using the worker host's local timezone.
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _classify_freshness(value, now: datetime | None = None) -> str:
+    published = _parse_published_datetime(value)
+    if published is None:
+        return "unknown"
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    current = current.astimezone(timezone.utc)
+    age = current - published
+    if age < -FUTURE_CLOCK_TOLERANCE:
+        return "unknown"
+    if age > FRESHNESS_WINDOW:
+        return "stale"
+    return "fresh"
 
 
 def _normalize_url(value: str) -> tuple[str, str]:
@@ -121,6 +177,12 @@ class NewsDiscovery:
         finally:
             connection.close()
 
+    @staticmethod
+    def _ensure_column(db, table: str, column: str, declaration: str):
+        columns = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+        if column not in columns:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+
     def _initialize_database(self):
         Path(self.config.db_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
@@ -143,7 +205,8 @@ class NewsDiscovery:
                     published_at TEXT NOT NULL,
                     source_domain TEXT NOT NULL,
                     first_seen_at TEXT NOT NULL,
-                    last_seen_at TEXT NOT NULL
+                    last_seen_at TEXT NOT NULL,
+                    freshness_status TEXT NOT NULL DEFAULT 'unknown'
                 );
                 CREATE TABLE IF NOT EXISTS news_observations (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -160,6 +223,25 @@ class NewsDiscovery:
                 CREATE INDEX IF NOT EXISTS idx_observations_run
                     ON news_observations(run_id);
             """)
+            # In-place migrations keep the existing Docker named-volume database.
+            self._ensure_column(db, "news_candidates", "freshness_status",
+                                "TEXT NOT NULL DEFAULT 'unknown'")
+            for column in ("fresh_result_count", "stale_result_count",
+                           "unknown_date_result_count"):
+                self._ensure_column(db, "discovery_runs", column,
+                                    "INTEGER NOT NULL DEFAULT 0")
+
+            # Reclassify records created by the previous version, which did not
+            # distinguish publication freshness from first_seen_at.
+            rows = db.execute(
+                "SELECT id, published_at FROM news_candidates"
+            ).fetchall()
+            for row in rows:
+                status = _classify_freshness(row["published_at"])
+                db.execute(
+                    "UPDATE news_candidates SET freshness_status=? WHERE id=?",
+                    (status, row["id"]),
+                )
 
     def _search_query(self, spec: QuerySpec) -> list[dict]:
         # Bang syntax pins a query to one verified engine. SearXNG's engines=
@@ -216,6 +298,7 @@ class NewsDiscovery:
             "title": title,
             "snippet": snippet,
             "published_at": published_at,
+            "freshness_status": _classify_freshness(published),
             "source_domain": domain[:255],
             "search_engine": engine,
         }
@@ -225,17 +308,35 @@ class NewsDiscovery:
         observed_at = started_at
         observations = []
         successful_queries = 0
+        fresh_result_count = 0
+        stale_result_count = 0
+        unknown_date_result_count = 0
         for spec in self.query_specs:
+            query_fresh = query_stale = query_unknown = query_candidates = 0
             try:
                 results = self._search_query(spec)
                 successful_queries += 1
                 for result in results[:self.config.results_per_query]:
                     candidate = self._candidate_from_result(result)
-                    if candidate:
-                        observations.append((spec, candidate))
+                    if not candidate:
+                        continue
+                    status = candidate["freshness_status"]
+                    if status == "stale":
+                        stale_result_count += 1
+                        query_stale += 1
+                        continue
+                    if status == "fresh":
+                        fresh_result_count += 1
+                        query_fresh += 1
+                    else:
+                        unknown_date_result_count += 1
+                        query_unknown += 1
+                    query_candidates += 1
+                    observations.append((spec, candidate))
                 print(
                     f"[news-discovery] query={spec.label!r} region={spec.region} "
-                    f"results={len(results)} candidates={sum(1 for s, _ in observations if s == spec)}",
+                    f"results={len(results)} fresh={query_fresh} stale={query_stale} "
+                    f"unknown_date={query_unknown} candidates={query_candidates}",
                     flush=True,
                 )
             except Exception as exc:
@@ -250,35 +351,42 @@ class NewsDiscovery:
             cursor = db.execute(
                 """INSERT INTO discovery_runs
                    (started_at, completed_at, query_count, successful_queries,
-                    observation_count, new_candidate_count)
-                   VALUES (?, ?, ?, ?, 0, 0)""",
+                    observation_count, new_candidate_count, fresh_result_count,
+                    stale_result_count, unknown_date_result_count)
+                   VALUES (?, ?, ?, ?, 0, 0, 0, 0, 0)""",
                 (started_at, completed_at, len(self.query_specs), successful_queries),
             )
             run_id = cursor.lastrowid
             for spec, candidate in observations:
                 existing = db.execute(
-                    "SELECT id FROM news_candidates WHERE normalized_url=?",
+                    "SELECT id, published_at, freshness_status FROM news_candidates WHERE normalized_url=?",
                     (candidate["normalized_url"],),
                 ).fetchone()
                 if existing:
                     candidate_id = existing["id"]
+                    # Missing dates never erase a previously known publication date.
+                    published_at = candidate["published_at"] or existing["published_at"]
+                    freshness_status = (
+                        candidate["freshness_status"]
+                        if candidate["published_at"] else existing["freshness_status"]
+                    )
                     db.execute(
                         """UPDATE news_candidates
-                           SET last_seen_at=?, title=?, snippet=?,
-                               published_at=CASE WHEN ? <> '' THEN ? ELSE published_at END
+                           SET last_seen_at=?, title=?, snippet=?, published_at=?,
+                               freshness_status=?
                            WHERE id=?""",
                         (observed_at, candidate["title"], candidate["snippet"],
-                         candidate["published_at"], candidate["published_at"], candidate_id),
+                         published_at, freshness_status, candidate_id),
                     )
                 else:
                     inserted = db.execute(
                         """INSERT INTO news_candidates
                            (normalized_url, url, title, snippet, published_at,
-                            source_domain, first_seen_at, last_seen_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                            source_domain, first_seen_at, last_seen_at, freshness_status)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (candidate["normalized_url"], candidate["url"], candidate["title"],
                          candidate["snippet"], candidate["published_at"], candidate["source_domain"],
-                         observed_at, observed_at),
+                         observed_at, observed_at, candidate["freshness_status"]),
                     )
                     candidate_id = inserted.lastrowid
                     new_candidate_count += 1
@@ -290,9 +398,12 @@ class NewsDiscovery:
                      candidate["search_engine"] or spec.engines, observed_at),
                 )
             db.execute(
-                """UPDATE discovery_runs SET observation_count=?, new_candidate_count=?
+                """UPDATE discovery_runs
+                   SET observation_count=?, new_candidate_count=?, fresh_result_count=?,
+                       stale_result_count=?, unknown_date_result_count=?
                    WHERE id=?""",
-                (len(observations), new_candidate_count, run_id),
+                (len(observations), new_candidate_count, fresh_result_count,
+                 stale_result_count, unknown_date_result_count, run_id),
             )
 
         summary = {
@@ -300,6 +411,9 @@ class NewsDiscovery:
             "query_count": len(self.query_specs),
             "successful_queries": successful_queries,
             "observation_count": len(observations),
+            "fresh_result_count": fresh_result_count,
+            "stale_result_count": stale_result_count,
+            "unknown_date_result_count": unknown_date_result_count,
             "new_candidate_count": new_candidate_count,
             "completed_at": completed_at,
         }
@@ -307,17 +421,18 @@ class NewsDiscovery:
         return summary
 
     def list_latest(self, limit: int = 20) -> list[dict]:
-        """Return recent candidates with the regions and query groups that found them."""
+        """Return recent fresh/undated candidates; stale items remain auditable in SQLite."""
         limit = max(1, min(100, int(limit)))
         with self._connect() as db:
             rows = db.execute(
                 """SELECT c.title, c.url, c.source_domain, c.published_at,
-                          c.first_seen_at, c.last_seen_at,
+                          c.freshness_status, c.first_seen_at, c.last_seen_at,
                           COUNT(DISTINCT o.query_label) AS query_hits,
                           GROUP_CONCAT(DISTINCT o.region) AS regions,
                           GROUP_CONCAT(DISTINCT o.search_engine) AS engines
                    FROM news_candidates AS c
                    LEFT JOIN news_observations AS o ON o.candidate_id=c.id
+                   WHERE c.freshness_status IN ('fresh', 'unknown')
                    GROUP BY c.id
                    ORDER BY c.last_seen_at DESC, c.id DESC
                    LIMIT ?""",
