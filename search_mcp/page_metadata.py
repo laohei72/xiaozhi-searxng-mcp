@@ -287,6 +287,7 @@ def fetch_page_metadata(url):
                     metadata[key] = ""
             else:
                 host = (urllib.parse.urlsplit(current_url).hostname or "").lower()
+                host = host[4:] if host.startswith("www.") else host
                 title = (metadata.get("title") or "").strip().lower().rstrip(" .")
                 title_host = title[4:] if title.startswith("www.") else title
                 has_article_fields = any(
