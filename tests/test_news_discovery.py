@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import json
 import sqlite3
 import tempfile
 import unittest
-import json
 from io import BytesIO
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 
-from news_digest.discovery import DiscoveryConfig, NewsDiscovery, QuerySpec
+from news_digest.discovery import DEFAULT_QUERY_SPECS, DiscoveryConfig, NewsDiscovery, QuerySpec
 
 
 class FakeDiscovery(NewsDiscovery):
@@ -43,8 +43,8 @@ class NewsDiscoveryTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_default_queries_use_google_news_and_verified_domestic_engines(self):
-        self.assertEqual(len(NewsDiscovery.__init__.__defaults__[0]), 12)
-        specs = NewsDiscovery.__init__.__defaults__[0]
+        self.assertEqual(len(DEFAULT_QUERY_SPECS), 12)
+        specs = DEFAULT_QUERY_SPECS
         self.assertEqual(sum(1 for spec in specs if spec.engines == "google news"), 6)
         self.assertEqual(sum(1 for spec in specs if spec.engines == "!360search"), 3)
         self.assertEqual(sum(1 for spec in specs if spec.engines == "!quark"), 3)
