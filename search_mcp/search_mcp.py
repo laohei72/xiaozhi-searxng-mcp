@@ -19,6 +19,7 @@ SearXNG -> 小智（xiaozhi）MCP 搜索服务
 对外暴露 MCP 工具：
     web_search(query, limit, time_range, categories)  联网搜索
     search_news(topic, limit)                          新闻搜索
+    get_hot_news(platform, limit)                       平台实时热榜
 
 依赖环境变量：
     SEARXNG_URL        你的 SearXNG 地址，如 http://192.168.1.10:8080
@@ -49,6 +50,7 @@ import urllib.error
 from datetime import date as _date
 
 from page_metadata import enrich_results
+from newsnow_hotlist import fetch_hot_news as _fetch_newsnow_hot_news
 
 # ---- 兼容 mcp 1.x / 2.x ----
 # 1.x: from mcp.server.fastmcp import FastMCP
@@ -704,6 +706,32 @@ def search_news(topic: str, limit: int = 5) -> str:
     except Exception as e:  # noqa: BLE001
         _log(f"  !! error: {e!r}")
         return f"新闻搜索失败：{e}"
+
+
+
+@mcp.tool()
+def get_hot_news(platform: str = "all", limit: int = 5) -> str:
+    """获取 NewsNow 提供的各平台当前热榜，按需实时查询，不保存本地历史。
+
+    用户询问微博热搜、百度热搜、知乎热榜、抖音热点、B站热搜、
+    今日头条热榜或「现在有哪些热点」时调用本工具。
+    普通新闻检索、事件背景和新闻全文搜索仍使用 web_search / search_news。
+
+    Args:
+        platform: 平台名称或 ID；支持中文名称、NewsNow 平台 ID。
+                  多个平台用逗号分隔；all/全部表示默认国内综合热榜。
+        limit: 每个平台返回条数，1-20，默认 5。
+    """
+    limit = max(1, min(int(limit or 5), 20))
+    _log(f"hot_news: platform={platform!r} limit={limit}")
+    try:
+        result = _fetch_newsnow_hot_news(platform=platform, limit=limit)
+        _log(f"  -> hot-list response chars={len(result)}")
+        return result
+    except Exception as exc:  # noqa: BLE001
+        _log(f"  !! hot-list error: {exc!r}")
+        return f"热榜查询失败：{exc}"
+
 
 
 def _run_server(transport: str, host: str, port: int):
