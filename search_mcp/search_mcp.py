@@ -459,8 +459,11 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None,
                 extra = results[extra_index]
                 extra_url = extra.get("url") or ""
                 extra_meta = (page_metadata or {}).get(extra_index, {}) or {}
-                extra_day = _article_day(extra, extra_meta)
-                extra_date = extra_day or "未提供可确认日期"
+                extra_published = (
+                    _format_page_datetime(extra_meta.get("published"))
+                    or _format_published_date(extra.get("publishedDate"))
+                    or "未提供可确认日期"
+                )
                 extra_host = urllib.parse.urlsplit(extra_url).hostname or "无法识别"
                 extra_attr = _identify_source_attribution(
                     extra.get("title", ""),
@@ -471,7 +474,7 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None,
                     if extra_attr.get("relation") == "republished" else ""
                 )
                 out_lines.append(
-                    f"   - 页面网站：{extra_host}；发布时间：{extra_date}"
+                    f"   - 页面网站：{extra_host}；发布时间：{extra_published}"
                     f"{extra_source}；链接：{extra_url}"
                 )
         count += 1
