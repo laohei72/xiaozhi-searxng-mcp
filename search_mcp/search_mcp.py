@@ -317,7 +317,17 @@ def search_news(topic: str, limit: int = 5) -> str:
     _log(f"news: topic={topic!r} limit={limit}")
     try:
         data = searxng_query(topic, limit=limit, categories="news", time_range="week")
-        page_metadata = enrich_results(data.get("results") or [], max_pages=3)
+        news_results = data.get("results") or []
+        page_metadata = enrich_results(news_results, max_pages=3)
+        for index, metadata in sorted(page_metadata.items()):
+            result_url = (news_results[index].get("url") or "")
+            result_host = urllib.parse.urlsplit(result_url).hostname or "unknown"
+            _log(
+                f"  -> page[{index}] host={result_host} "
+                f"status={metadata.get('fetch_status', 'unknown')} "
+                f"published={'yes' if metadata.get('published') else 'no'} "
+                f"modified={'yes' if metadata.get('modified') else 'no'}"
+            )
         _log(f"  -> fetched page metadata for {len(page_metadata)} result(s)")
         return _fmt_results(data, limit, page_metadata=page_metadata)
     except Exception as e:  # noqa: BLE001
