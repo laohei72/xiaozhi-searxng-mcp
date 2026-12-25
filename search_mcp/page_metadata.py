@@ -286,7 +286,16 @@ def fetch_page_metadata(url):
                 for key in ("publisher", "site_name", "author", "published", "modified", "canonical"):
                     metadata[key] = ""
             else:
-                metadata["fetch_status"] = "success"
+                host = (urllib.parse.urlsplit(current_url).hostname or "").lower()
+                title = (metadata.get("title") or "").strip().lower().rstrip(" .")
+                title_host = title[4:] if title.startswith("www.") else title
+                has_article_fields = any(
+                    metadata.get(key) for key in ("publisher", "site_name", "author", "published", "modified", "canonical")
+                )
+                if not has_article_fields and (not title or title_host == host):
+                    metadata["fetch_status"] = "metadata_unavailable"
+                else:
+                    metadata["fetch_status"] = "success"
             return metadata
         return {"fetch_status": "http_error", "final_url": current_url}
     except Exception as exc:
