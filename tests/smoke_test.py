@@ -70,6 +70,7 @@ def main():
     }
     out = s._fmt_results(sample, limit=5, page_metadata={0: {
         "publisher": "Example News",
+        "site_name": "Example Site",
         "published": "2026-10-12T08:30:00+08:00",
         "modified": "2026-10-13T09:00:00+08:00",
     }})
@@ -81,6 +82,7 @@ def main():
     assert "原始媒体：未确认" in out, "聚合平台原始媒体状态缺失"
     assert "发布时间：未提供可确认日期" in out, "无效日期未安全降级"
     assert "网页声明发布者：Example News（网页元数据，未独立核实）" in out, "网页发布者标注缺失"
+    assert "网页声明站点名称：Example Site（网页元数据）" in out, "Open Graph 站点名称标注缺失"
     assert "网页声明发布时间：2026-10-12" in out, "网页声明发布时间提取失败"
     assert "网页声明更新时间：2026-10-13" in out, "网页声明更新时间提取失败"
     assert "baidu/bing" not in out, "不应把多引擎命中显示为可信度信号"
@@ -134,7 +136,7 @@ def main():
     </head></html>"""
     metadata = page.parse_html_metadata(html)
     assert metadata["title"] == "测试新闻", metadata
-    assert metadata["publisher"] == "测试媒体", metadata
+    assert metadata["site_name"] == "测试媒体", metadata
     assert metadata["published"].startswith("2026-10-14"), metadata
     assert metadata["modified"].startswith("2026-10-15"), metadata
     jsonld_only = page.parse_html_metadata("""<html><head>
