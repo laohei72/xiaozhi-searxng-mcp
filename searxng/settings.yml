@@ -39,21 +39,34 @@ search:
     - json
 
 # ---------------- 引擎选择 ----------------
-# 国内网络环境建议：优先国内可直连的引擎，减少超时
+# 主力：Google 网页搜索 + Google News；主力不可用时由 MCP 服务切换国内备用。
+# Google 是否能直连取决于 SearXNG 容器所在网络；不可用时不会阻塞备用搜索。
 engines:
+  - name: google
+    disabled: false
+  - name: google news
+    disabled: false
+  # 国内普通搜索备用
   - name: baidu
     disabled: false
+  - name: 360search
+    disabled: false
+  - name: sogou
+    disabled: false
+  - name: quark
+    disabled: false
+  # 国内新闻备用
+  - name: sogou wechat
+    disabled: false
+  # 其他现有引擎保留启用，供后续手动使用
   - name: bing
     disabled: false
   - name: duckduckgo
     disabled: false
-  - name: google
-    disabled: true          # 国内直连不稳，需要代理；有代理可改 false
   - name: wikipedia
     disabled: false
   - name: github
     disabled: false
-  # 新闻类
   - name: bing news
     disabled: false
 
