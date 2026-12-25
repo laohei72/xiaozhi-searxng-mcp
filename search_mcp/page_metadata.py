@@ -213,6 +213,6 @@ def enrich_results(results, max_pages=3):
                 metadata = future.result(timeout=TIMEOUT + 2)
             except Exception:
                 metadata = {}
-            if metadata and any(metadata.get(k) for k in ("publisher", "published", "modified", "author")):
+            if metadata and any(metadata.get(k) for k in ("publisher", "site_name", "published", "modified", "author")):
                 enriched[index] = metadata
         return enriched
