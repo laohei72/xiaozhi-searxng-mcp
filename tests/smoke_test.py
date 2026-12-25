@@ -90,6 +90,10 @@ def main():
     }})
     assert "访问验证或反自动化拦截（HTTP 403）" in blocked_out, blocked_out
     assert "网页声明发布者：" not in blocked_out, "访问验证页面不能冒充文章发布者"
+    sparse_out = s._fmt_results(sample, limit=5, page_metadata={0: {
+        "fetch_status": "metadata_unavailable",
+    }})
+    assert "已获取网页，但未识别到文章元数据" in sparse_out, sparse_out
     assert "baidu/bing" not in out, "不应把多引擎命中显示为可信度信号"
     assert "无响应" in out, "引擎健康提示缺失"
     print("[3/7] 结果格式化正确（含网页声明媒体与发布时间）")
@@ -181,6 +185,18 @@ def main():
     assert challenge_result["site_name"] == "", challenge_result
     challenge_response.close.assert_called_once()
     challenge_connection.close.assert_called_once()
+
+    # 200 页面只有域名标题、没有文章元数据时，标记为元数据不可用而非成功提取。
+    sparse_response = Mock()
+    sparse_response.status = 200
+    sparse_response.getheader.side_effect = lambda name: "text/html; charset=utf-8" if name == "Content-Type" else None
+    sparse_response.read.return_value = b"<html><head><title>reuters.com</title></head><body></body></html>"
+    sparse_connection = Mock()
+    with patch.object(page, "_request_once", return_value=(sparse_response, sparse_connection)):
+        sparse_result = page.fetch_page_metadata("https://www.reuters.com/article")
+    assert sparse_result["fetch_status"] == "metadata_unavailable", sparse_result
+    sparse_response.close.assert_called_once()
+    sparse_connection.close.assert_called_once()
 
     # 访问验证状态必须保留在 enrich_results 中，供新闻结果格式化使用。
     with patch.object(page, "fetch_page_metadata", return_value={"fetch_status": "blocked", "http_status": 403}):
