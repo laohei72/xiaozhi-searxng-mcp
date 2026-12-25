@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -102,12 +103,20 @@ class NewsDiscovery:
             raise ValueError("新闻发现查询列表不能为空")
         self._initialize_database()
 
+    @contextmanager
     def _connect(self):
         connection = sqlite3.connect(self.config.db_path, timeout=30)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout=30000")
-        connection.execute("PRAGMA journal_mode=WAL")
-        return connection
+        try:
+            connection.execute("PRAGMA busy_timeout=30000")
+            connection.execute("PRAGMA journal_mode=WAL")
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
 
     def _initialize_database(self):
         Path(self.config.db_path).parent.mkdir(parents=True, exist_ok=True)
