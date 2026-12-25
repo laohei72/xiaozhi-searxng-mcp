@@ -12,10 +12,21 @@
 - Google News 六组英文查询保持原有引擎参数；国内查询使用 `!360search` / `!quark` 精确指定引擎。
 - 每组查询使用最近一天时间范围；单组默认最多 8 条。
 - 默认每 60 分钟执行一轮；worker 启动后立即执行首轮。
-- 每条候选保存标题、摘要、URL、页面域名、搜索结果发布时间、首次/最近发现时间。
-- 同一规范化 URL 在同一数据库中只保存一份候选；每次命中另存 observation，保留地区和查询来源。
+- 每条候选保存标题、摘要、URL、页面域名、搜索结果发布时间、首次/最近发现时间及发布时间新鲜度状态。
+- 发布时间在最近 24 小时内的结果标记为 `fresh`；明确超过 24 小时的结果标记为 `stale`，不进入候选列表；没有可解析发布时间或时间明显位于未来的结果标记为 `unknown`，保留待核实。
+- 不使用首次发现时间代替新闻发布时间。搜索引擎未提供发布时间时，候选不得被视为已确认的近期新闻。
+- 每轮和每组查询分别记录 fresh、stale、unknown_date 数量。
+- 同一规范化 URL 在同一数据库中只保存一份候选；每次有效命中另存 observation，保留地区和查询来源。
+- 旧数据库启动时自动增加新字段，并按已保存的发布时间重新分类；旧新闻保留在数据库供审计，但不会出现在 `--list-latest` 有效候选列表中。
 - 某一查询失败不影响其他地区；每轮记录成功查询数和候选数。
 - SQLite 数据库通过 Docker named volume 持久化。
+
+## 新鲜度规则
+
+- 时间戳支持 ISO 8601、RFC 邮件日期及 Unix 秒/毫秒时间戳。
+- 不带时区的 ISO 时间按 UTC 解释，避免受容器所在时区影响。
+- 发布时间比当前时间超前超过 5 分钟时按 `unknown` 处理，不把异常未来时间当作新新闻。
+- `unknown` 仅代表发布时间待核实，不代表新闻已经确认在最近 24 小时内。
 
 ## 明确不在 2.4.1 实现
 
@@ -27,14 +38,14 @@
 
 ## 本地验证
 
-\`python -m unittest discover -s tests -p "test_news_discovery.py" -v\`
+`python -m unittest discover -s tests -p "test_news_discovery.py" -v`
 
 ## 运行一次
 
-\`python -m news_digest.worker --once\`
+`python -m news_digest.worker --once`
 
 ## 查看最近候选新闻
 
-\`python -m news_digest.worker --list-latest 20\`
+`python -m news_digest.worker --list-latest 20`
 
-默认数据库：\`/data/news.db\`。可通过 \`NEWS_DB_PATH\` 覆盖。
+默认数据库：`/data/news.db`。可通过 `NEWS_DB_PATH` 覆盖。
