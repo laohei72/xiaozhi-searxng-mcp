@@ -96,7 +96,7 @@ def _normalize_platforms(platform: str) -> list[str]:
     if not requested or requested.casefold() in {"all", "全部", "所有", "全部平台", "热搜"}:
         return list(DEFAULT_PLATFORMS)
 
-    parts = [part.strip() for part in re.split(r"[,，、;；]+", requested) if part.strip()]
+    parts = [part.strip() for part in re.split(r"[,，、;；和及]+", requested) if part.strip()]
     resolved = []
     for part in parts:
         source_id = ALIASES.get(part.casefold(), ALIASES.get(part, part.casefold()))
