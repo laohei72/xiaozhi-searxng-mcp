@@ -235,6 +235,7 @@ def main():
     # DNS 解析结果必须全部为公网地址，并且返回固定连接 IP。
     from unittest.mock import patch, Mock
     # DNS getaddrinfo 没有原生超时；验证包装器会在期限内返回，且不会无限堆积线程。
+    public_record = (None, None, None, None, ("93.184.216.34", 0))
     dns_release = __import__("threading").Event()
     def stalled_dns(*args, **kwargs):
         dns_release.wait(2)
@@ -248,7 +249,6 @@ def main():
     dns_release.set()
 
     # DNS 解析结果必须全部为公网地址，并且返回固定连接 IP。
-    public_record = (None, None, None, None, ("93.184.216.34", 0))
     with patch.object(page.socket, "getaddrinfo", return_value=[public_record]):
         parsed, host, port, pinned_ip = page._validate_target("https://example.com/news")
         assert host == "example.com" and port == 443 and pinned_ip == "93.184.216.34"
