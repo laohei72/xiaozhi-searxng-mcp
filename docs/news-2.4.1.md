@@ -31,4 +31,8 @@
 
 \`python -m news_digest.worker --once\`
 
+## 查看最近候选新闻
+
+\`python -m news_digest.worker --list-latest 20\`
+
 默认数据库：\`/data/news.db\`。可通过 \`NEWS_DB_PATH\` 覆盖。
