@@ -43,6 +43,9 @@ jobs:
       - name: Ruff 静态检查
         run: ruff check search_mcp/search_mcp.py bridge.py tests/smoke_test.py || true
 
+      - name: NewsNow 热榜客户端单元测试
+        run: python -m unittest discover -s tests -p "test_newsnow_hotlist.py" -v
+
       - name: 冒烟测试（工具注册 + 结果格式化 + 错误降级 + 配置一致性）
         env:
           SEARXNG_URL: http://127.0.0.1:9   # 故意不可达，验证优雅降级
