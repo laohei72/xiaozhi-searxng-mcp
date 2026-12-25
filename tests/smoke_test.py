@@ -85,6 +85,11 @@ def main():
     assert "网页声明站点名称：Example Site（网页元数据）" in out, "Open Graph 站点名称标注缺失"
     assert "网页声明发布时间：2026-10-12T08:30:00+08:00" in out, "网页声明发布时间或时区丢失"
     assert "网页声明更新时间：2026-10-13T09:00:00+08:00" in out, "网页声明更新时间或时区丢失"
+    blocked_out = s._fmt_results(sample, limit=5, page_metadata={0: {
+        "fetch_status": "blocked", "http_status": 403,
+    }})
+    assert "访问验证或反自动化拦截（HTTP 403）" in blocked_out, blocked_out
+    assert "网页声明发布者：" not in blocked_out, "访问验证页面不能冒充文章发布者"
     assert "baidu/bing" not in out, "不应把多引擎命中显示为可信度信号"
     assert "无响应" in out, "引擎健康提示缺失"
     print("[3/7] 结果格式化正确（含网页声明媒体与发布时间）")
@@ -145,7 +150,43 @@ def main():
     </head></html>""")
     assert jsonld_only["publisher"] == "结构化媒体", jsonld_only
     assert jsonld_only["published"] == "2026-10-16", jsonld_only
-    print("[6/7] HTML 与多段 JSON-LD 元数据解析正确")
+
+    # 明确识别常见访问验证页面，不尝试绕过验证。
+    assert page._looks_like_access_challenge("<html>Verify you are human</html>")
+    assert page._looks_like_access_challenge("<div class='cf-chl-widget'>")
+    assert not page._looks_like_access_challenge("<html><title>正常新闻</title></html>")
+
+    # HTTP 403 应归类为 blocked，并关闭响应与连接。
+    blocked_response = Mock()
+    blocked_response.status = 403
+    blocked_response.getheader.side_effect = lambda name: "text/html" if name == "Content-Type" else None
+    blocked_response.read.return_value = b"<html>Access denied</html>"
+    blocked_connection = Mock()
+    with patch.object(page, "_request_once", return_value=(blocked_response, blocked_connection)):
+        blocked_result = page.fetch_page_metadata("https://news.example/article")
+    assert blocked_result["fetch_status"] == "blocked", blocked_result
+    assert blocked_result["http_status"] == 403, blocked_result
+    blocked_response.close.assert_called_once()
+    blocked_connection.close.assert_called_once()
+
+    # HTTP 200 但正文是验证页，也必须标记 blocked，不能输出页面假元数据。
+    challenge_response = Mock()
+    challenge_response.status = 200
+    challenge_response.getheader.side_effect = lambda name: "text/html; charset=utf-8" if name == "Content-Type" else None
+    challenge_response.read.return_value = b"<html><head><title>Verify you are human</title><meta property='og:site_name' content='Fake'></head><body>captcha</body></html>"
+    challenge_connection = Mock()
+    with patch.object(page, "_request_once", return_value=(challenge_response, challenge_connection)):
+        challenge_result = page.fetch_page_metadata("https://news.example/article")
+    assert challenge_result["fetch_status"] == "blocked", challenge_result
+    assert challenge_result["site_name"] == "", challenge_result
+    challenge_response.close.assert_called_once()
+    challenge_connection.close.assert_called_once()
+
+    # 访问验证状态必须保留在 enrich_results 中，供新闻结果格式化使用。
+    with patch.object(page, "fetch_page_metadata", return_value={"fetch_status": "blocked", "http_status": 403}):
+        enriched_blocked = page.enrich_results([{"url": "https://news.example/article"}])
+    assert enriched_blocked[0]["fetch_status"] == "blocked", enriched_blocked
+    print("[6/7] HTML/JSON-LD 解析与访问验证识别正确")
     try:
         page._validate_target("http://127.0.0.1/")
         raise AssertionError("SSRF 防护未拒绝 loopback 地址")
