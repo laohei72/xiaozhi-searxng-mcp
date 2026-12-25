@@ -48,9 +48,10 @@ def _validate_target(url):
         host = parsed.hostname.rstrip(".").lower()
         if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
             raise ValueError("拒绝本地主机名")
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        if port not in (80, 443):
-            raise ValueError("不允许访问非标准 Web 端口")
+        expected_port = 443 if parsed.scheme == "https" else 80
+        port = parsed.port or expected_port
+        if port != expected_port:
+            raise ValueError("URL scheme 与 Web 端口不匹配或使用了非标准端口")
         addresses = _resolve_public_addresses(host, port)
         return parsed, host, port, addresses[0]
     except (ValueError, socket.gaierror, UnicodeError) as exc:
