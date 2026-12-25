@@ -100,7 +100,34 @@ def main():
     assert "已获取网页，但未识别到文章元数据" in sparse_out, sparse_out
     assert "baidu/bing" not in out, "不应把多引擎命中显示为可信度信号"
     assert "无响应" in out, "引擎健康提示缺失"
-    print("[3/7] 结果格式化正确（含网页声明媒体与发布时间）")
+    # ---- 新闻原始媒体归属：只识别明确来源/转载标记，不把普通提及当转载 ----
+    assert s._identify_source_attribution("", "来源：路透社（via 8world）") == {
+        "media": "路透社", "relation": "republished"
+    }
+    assert s._identify_source_attribution("转载自 Reuters", "") == {
+        "media": "路透社", "relation": "republished"
+    }
+    assert s._identify_source_attribution("", "据路透社报道，双方发表声明") == {
+        "media": "路透社", "relation": "cited"
+    }
+    assert s._identify_source_attribution("路透社报道了最新进展", "双方回应") == {},
+        "普通媒体名称提及不能被误判为转载来源"
+    attribution_sample = {"results": [{
+        "url": "https://www.8world.com/example",
+        "title": "俄乌展开首轮圣诞假期停火",
+        "content": "来源：路透社（via 8world）"
+    }]}
+    attribution_out = s._fmt_results(attribution_sample, limit=1)
+    assert "原始媒体线索：路透社" in attribution_out, attribution_out
+    cited_sample = {"results": [{
+        "url": "https://news.example/article",
+        "title": "相关报道",
+        "content": "据路透社报道，双方互相指责"
+    }]}
+    cited_out = s._fmt_results(cited_sample, limit=1)
+    assert "引用媒体：路透社" in cited_out, cited_out
+    assert "不代表转载该媒体报道" in cited_out, cited_out
+    print("[4/8] 新闻来源归属识别正确（明确转载 / 内容引用 / 普通提及区分）")
 
     # ---- 错误降级 ----
     r = s.web_search("test", limit=1)
