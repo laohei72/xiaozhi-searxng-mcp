@@ -110,8 +110,7 @@ def main():
     assert s._identify_source_attribution("", "据路透社报道，双方发表声明") == {
         "media": "路透社", "relation": "cited"
     }
-    assert s._identify_source_attribution("路透社报道了最新进展", "双方回应") == {},
-        "普通媒体名称提及不能被误判为转载来源"
+    assert s._identify_source_attribution("路透社报道了最新进展", "双方回应") == {}, "普通媒体名称提及不能被误判为转载来源"
     attribution_sample = {"results": [{
         "url": "https://www.8world.com/example",
         "title": "俄乌展开首轮圣诞假期停火",
