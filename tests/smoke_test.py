@@ -97,6 +97,7 @@ def main():
     ], news_calls
     assert news_calls[0]["language"] == "en", news_calls
     assert news_calls[1]["language"] == "zh-CN", news_calls
+    assert news_calls[1]["categories"] == "", news_calls
     assert news_data["_search_route"]["mode"] == "fallback", news_data
     print("[3/10] Google / Google News 主力路由及国内备用切换正确")
 
