@@ -80,6 +80,41 @@ class NewsNowHotlistTests(unittest.TestCase):
         self.assertIn("微博热搜】暂时无法获取", output)
         self.assertIn("百度热搜测试", output)
 
+
+    def test_exact_cross_platform_titles_are_grouped_once(self):
+        def fake_fetch(source_id, timeout):
+            title = "同一条热点新闻！" if source_id in {"weibo", "baidu"} else "另一条新闻"
+            return {
+                "id": source_id,
+                "status": "success",
+                "updated_time": "",
+                "items": [
+                    {"title": title, "url": "https://example.com/shared"},
+                    {"title": f"{PLATFORMS[source_id]}独有新闻", "url": "https://example.com/unique"},
+                ],
+            }
+        with patch("search_mcp.newsnow_hotlist._fetch_one", side_effect=fake_fetch):
+            output = fetch_hot_news("微博、百度", 2)
+        self.assertIn("【多平台共同热点】", output)
+        self.assertIn("同一条热点新闻！", output)
+        self.assertIn("微博热搜第1名", output)
+        self.assertIn("百度热搜第1名", output)
+        self.assertEqual(output.count("同一条热点新闻！"), 1)
+        self.assertIn("微博热搜独有新闻", output)
+        self.assertIn("百度热搜独有新闻", output)
+
+    def test_cache_status_is_disclosed(self):
+        payload = {
+            "status": "cache",
+            "id": "weibo",
+            "updatedTime": 1798185600000,
+            "items": [{"title": "缓存榜单测试", "url": "https://example.com/a"}],
+        }
+        response = BytesIO(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+        with patch("search_mcp.newsnow_hotlist.urllib.request.urlopen", return_value=response):
+            output = fetch_hot_news("微博", 5)
+        self.assertIn("接口缓存结果", output)
+
     def test_no_successful_platform_returns_clear_error(self):
         with patch("search_mcp.newsnow_hotlist._fetch_one", side_effect=RuntimeError("offline")):
             with self.assertRaisesRegex(RuntimeError, "没有获取到可用热榜数据"):
