@@ -230,6 +230,20 @@ def main():
 
     # DNS 解析结果必须全部为公网地址，并且返回固定连接 IP。
     from unittest.mock import patch, Mock
+    # DNS getaddrinfo 没有原生超时；验证包装器会在期限内返回，且不会无限堆积线程。
+    dns_release = __import__("threading").Event()
+    def stalled_dns(*args, **kwargs):
+        dns_release.wait(2)
+        return [public_record]
+    with patch.object(page.socket, "getaddrinfo", side_effect=stalled_dns):
+        try:
+            page._getaddrinfo_with_timeout("slow.example", 443, 0.05)
+            raise AssertionError("DNS 超时未生效")
+        except TimeoutError:
+            pass
+    dns_release.set()
+
+    # DNS 解析结果必须全部为公网地址，并且返回固定连接 IP。
     public_record = (None, None, None, None, ("93.184.216.34", 0))
     with patch.object(page.socket, "getaddrinfo", return_value=[public_record]):
         parsed, host, port, pinned_ip = page._validate_target("https://example.com/news")
@@ -276,8 +290,8 @@ def main():
     ]) as request_once:
         assert page.fetch_page_metadata("https://news.example/article")["fetch_status"] == "error"
         assert request_once.call_count == 2
-        request_once.assert_any_call("https://news.example/article")
-        request_once.assert_any_call("http://127.0.0.1/private")
+        request_once.assert_any_call("https://news.example/article", timeout=page.PAGE_TIMEOUT)
+        request_once.assert_any_call("http://127.0.0.1/private", timeout=__import__("unittest").mock.ANY)
         redirect_response.close.assert_called_once()
         redirect_connection.close.assert_called_once()
 
