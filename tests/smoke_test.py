@@ -23,6 +23,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 MODULE_PATH = os.path.join(ROOT, "search_mcp", "search_mcp.py")
+PAGE_METADATA_PATH = os.path.join(ROOT, "search_mcp", "page_metadata.py")
 CONFIG_PATH = os.path.join(ROOT, "mcp_config.json")
 BRIDGE_PATH = os.path.join(ROOT, "bridge.py")
 
@@ -38,7 +39,7 @@ def load_module():
 def main():
     assert os.path.exists(MODULE_PATH), f"找不到模块: {MODULE_PATH}"
     s = load_module()
-    print("[1/5] 模块导入成功")
+    print("[1/7] 模块导入成功")
 
     # ---- 工具注册 ----
     tools = asyncio.run(s.mcp.list_tools())
@@ -46,7 +47,7 @@ def main():
     print("     已注册工具:", names)
     assert "web_search" in names, f"缺少 web_search，实际: {names}"
     assert "search_news" in names, f"缺少 search_news，实际: {names}"
-    print("[2/5] 工具注册正确")
+    print("[2/7] 工具注册正确")
 
     # ---- 结果格式化 ----
     sample = {
@@ -64,7 +65,11 @@ def main():
         "answers": [{"answer": "直答内容 42"}],
         "unresponsive_engines": [["google", "timeout"]],
     }
-    out = s._fmt_results(sample, limit=5)
+    out = s._fmt_results(sample, limit=5, page_metadata={0: {
+        "publisher": "Example News",
+        "published": "2026-10-12T08:30:00+08:00",
+        "modified": "2026-10-13T09:00:00+08:00",
+    }})
     assert out.count("https://www.a.com/1") == 1, "URL 去重失败"
     assert "直接答案" in out, "instant answer 未提取"
     assert "页面网站：a.com" in out, "普通网站域名标注缺失"
@@ -72,9 +77,12 @@ def main():
     assert "页面平台：msn.com" in out, "MSN 聚合平台标注缺失"
     assert "原始媒体：未确认" in out, "聚合平台原始媒体状态缺失"
     assert "发布时间：未提供可确认日期" in out, "无效日期未安全降级"
+    assert "网页声明发布者：Example News（网页元数据，未独立核实）" in out, "网页发布者标注缺失"
+    assert "网页声明发布时间：2026-10-12" in out, "网页声明发布时间提取失败"
+    assert "网页声明更新时间：2026-10-13" in out, "网页声明更新时间提取失败"
     assert "baidu/bing" not in out, "不应把多引擎命中显示为可信度信号"
     assert "无响应" in out, "引擎健康提示缺失"
-    print("[3/5] 结果格式化正确（去重 / 网站来源 / 聚合平台 / 日期 / 健康提示）")
+    print("[3/7] 结果格式化正确（含网页声明媒体与发布时间）")
 
     # ---- 错误降级 ----
     r = s.web_search("test", limit=1)
@@ -93,7 +101,7 @@ def main():
             f"mcp_config.json 的 {name} 硬编码了 SEARXNG_URL，"
             "会覆盖环境变量，请删除该键改用环境变量传入"
         )
-    print("[4/5] mcp_config.json 未硬编码 SEARXNG_URL")
+    print("[4/7] mcp_config.json 未硬编码 SEARXNG_URL")
 
     # ---- 桥接导入契约 ----
     # bridge.py 必须以 `from xiaozhi_mcp.pipe import main` 导入；
@@ -111,7 +119,33 @@ def main():
                 f"bridge.py 从 '{mod}' 导入 main，应为 'xiaozhi_mcp.pipe'"
                 "（包根不导出 main，会导致 MODE=bridge 启动即 ImportError）"
             )
-    print("[5/5] bridge.py 桥接导入路径正确（xiaozhi_mcp.pipe）")
+    print("[5/7] bridge.py 桥接导入路径正确（xiaozhi_mcp.pipe）")
+
+    # ---- 网页元数据解析与 SSRF 防护 ----
+    page_spec = importlib.util.spec_from_file_location("page_metadata_service", PAGE_METADATA_PATH)
+    page = importlib.util.module_from_spec(page_spec)
+    page_spec.loader.exec_module(page)
+    html = """<html><head><title>测试新闻</title>
+    <meta property="og:site_name" content="测试媒体">
+    <script type="application/ld+json">{"@type":"NewsArticle","publisher":{"@type":"Organization","name":"JSON-LD媒体"},"datePublished":"2026-10-14T10:00:00+08:00","dateModified":"2026-10-15T11:00:00+08:00"}</script>
+    </head></html>"""
+    metadata = page.parse_html_metadata(html)
+    assert metadata["title"] == "测试新闻", metadata
+    assert metadata["publisher"] == "测试媒体", metadata
+    assert metadata["published"].startswith("2026-10-14"), metadata
+    assert metadata["modified"].startswith("2026-10-15"), metadata
+    print("[6/7] HTML 与 JSON-LD 元数据解析正确")
+    try:
+        page._validate_target("http://127.0.0.1/")
+        raise AssertionError("SSRF 防护未拒绝 loopback 地址")
+    except ValueError:
+        pass
+    try:
+        page._validate_target("file:///etc/passwd")
+        raise AssertionError("SSRF 防护未拒绝非 HTTP(S) scheme")
+    except ValueError:
+        pass
+    print("[7/7] SSRF 基础防护正确（scheme / loopback）")
 
     print("\n全部冒烟测试通过 ✅")
 
