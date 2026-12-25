@@ -235,8 +235,21 @@ def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
             key=lambda values: (min(entry[1] for entry in values), values[0][0]),
         ):
             source_labels = []
-            for source_id, rank, _item in entries:
+            for source_id, rank, item in entries:
                 label = f"{PLATFORMS[source_id]}第{rank}名"
+                extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+                details = []
+                info = _clean(extra.get("info"), 80)
+                if info:
+                    details.append(info)
+                diff = extra.get("diff")
+                if isinstance(diff, (int, float)) and not isinstance(diff, bool) and diff:
+                    details.append(f"排名变化{diff:+g}")
+                published = _timestamp(item.get("pubDate"))
+                if published:
+                    details.append(f"条目时间{published}")
+                if details:
+                    label += "（" + "；".join(details) + "）"
                 if label not in source_labels:
                     source_labels.append(label)
             title = _clean(entries[0][2].get("title"), 300)
