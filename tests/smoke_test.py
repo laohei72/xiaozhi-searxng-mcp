@@ -184,14 +184,14 @@ def main():
     raw_socket, tls_socket = Mock(), Mock()
     fake_context = Mock()
     fake_context.wrap_socket.return_value = tls_socket
-    with patch.object(page.socket, "create_connection", return_value=raw_socket) as connect, \\
-         patch.object(page.ssl, "create_default_context", return_value=fake_context):
-        conn = page._PinnedHTTPSConnection("news.example", 443, "93.184.216.34", 1.0)
-        conn._context = fake_context
-        conn.connect()
-        connect.assert_called_once_with(("93.184.216.34", 443), 1.0)
-        fake_context.wrap_socket.assert_called_once_with(raw_socket, server_hostname="news.example")
-        conn.close()
+    with patch.object(page.socket, "create_connection", return_value=raw_socket) as connect:
+        with patch.object(page.ssl, "create_default_context", return_value=fake_context):
+            conn = page._PinnedHTTPSConnection("news.example", 443, "93.184.216.34", 1.0)
+            conn._context = fake_context
+            conn.connect()
+            connect.assert_called_once_with(("93.184.216.34", 443), 1.0)
+            fake_context.wrap_socket.assert_called_once_with(raw_socket, server_hostname="news.example")
+            conn.close()
 
     print("[7/7] SSRF 防护正确（DNS 固定 IP / 混合解析拒绝 / HTTP 连接固定 / HTTPS SNI）")
 
