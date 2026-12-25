@@ -217,8 +217,11 @@ def searxng_query_with_fallback(query: str, limit: int, time_range: str = "",
         raise RuntimeError(f"{primary_failure}，且未配置国内备用搜索引擎")
 
     try:
+        # Sogou WeChat is a news-category engine; Baidu is general.
+        # Do not constrain the fallback to the news category or Baidu may be filtered out.
         fallback_data = searxng_query(
-            query, limit=limit, time_range=time_range, categories=categories,
+            query, limit=limit, time_range=time_range,
+            categories="" if is_news else categories,
             engines=fallback_engines, language=FALLBACK_LANGUAGE,
         )
     except Exception as fallback_exc:  # noqa: BLE001
@@ -632,7 +635,7 @@ def web_search(query: str, limit: int = 5,
     - 用户明确说「搜一下 / 查一下 / 帮我找」的内容
 
     Args:
-        query: 搜索关键词。用简洁自然语言，例如「今天上证指数」「小米SU7 上市时间」。
+        query: 搜索关键词。用简洁自然语言。涉及国际人物/国际新闻且用户未指定中文媒体时，优先传入英文关键词，以便 Google 优先检索英文原始媒体；其他中文本地话题仍使用中文关键词。
         limit: 返回结果条数，1-8，默认 5。问题简单就 3，需要多方对比就 8。
         time_range: 时间范围过滤，可选值：day（一天内）、week、month、year。
                     问「今天的新闻」「最近」时填 day 或 week，可显著提升时效性。
@@ -658,8 +661,10 @@ def web_search(query: str, limit: int = 5,
 def search_news(topic: str, limit: int = 5) -> str:
     """搜索最新新闻。适合「今天有什么新闻」「XX 最近怎么样了」这类问题。
 
+    国际新闻默认优先检索英文原始媒体。涉及国际人物（如 Elon Musk）时，若用户未指定中文媒体，优先将 topic 组织为英文关键词；小智再用中文向用户播报。用户明确要求国内媒体时仍使用中文关键词。
+
     Args:
-        topic: 新闻主题关键词。
+        topic: 新闻主题关键词；国际新闻优先英文关键词，国内话题使用中文关键词。
         limit: 返回条数，1-8，默认 5。
     """
     limit = max(1, min(int(limit or 5), SEARXNG_MAX_RESULTS))
