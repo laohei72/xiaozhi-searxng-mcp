@@ -155,6 +155,43 @@ def _format_source_label(url: str) -> str:
     return f"页面网站：{domain}；原始媒体：未单独核实"
 
 
+_MEDIA_ALIASES = (
+    ("路透社", ("路透社", "Reuters")),
+    ("美联社", ("美联社", "Associated Press", "AP News")),
+    ("法新社", ("法新社", "Agence France-Presse", "AFP")),
+    ("彭博社", ("彭博社", "Bloomberg")),
+    ("新华社", ("新华社", "Xinhua")),
+    ("BBC", ("BBC",)),
+    ("CNN", ("CNN",)),
+    ("卫报", ("卫报", "The Guardian")),
+    ("纽约时报", ("纽约时报", "The New York Times")),
+    ("华尔街日报", ("华尔街日报", "The Wall Street Journal")),
+    ("金融时报", ("金融时报", "Financial Times")),
+    ("半岛电视台", ("半岛电视台", "Al Jazeera")),
+)
+
+def _identify_source_attribution(title: str, snippet: str) -> dict:
+    """Identify explicit source/republishing phrases; never infer from a mere mention."""
+    import re
+    text = " ".join((title or "", snippet or ""))
+    for display_name, aliases in _MEDIA_ALIASES:
+        for alias in aliases:
+            escaped = re.escape(alias)
+            republished_patterns = (
+                rf"(?:来源|稿源|稿件来源|文章来源|原始来源|转载自|转自)\s*[:：]?\s*{escaped}",
+                rf"(?:via|republished\s+from|reprinted\s+from|originally\s+published\s+by|source)\s*[:：]?\s*{escaped}",
+                rf"{escaped}\s*[（(]\s*via\s+[a-z0-9.-]+",
+            )
+            if any(re.search(pattern, text, re.IGNORECASE) for pattern in republished_patterns):
+                return {"media": display_name, "relation": "republished"}
+            cited_patterns = (
+                rf"(?:据|援引|引述|引用)\s*{escaped}",
+                rf"(?:according\s+to|as\s+reported\s+by)\s+{escaped}",
+            )
+            if any(re.search(pattern, text, re.IGNORECASE) for pattern in cited_patterns):
+                return {"media": display_name, "relation": "cited"}
+    return {}
+
 def _format_published_date(value) -> str:
     """仅接受明确的 YYYY-MM-DD 日期，避免把相对时间或抓取时间当发布时间。"""
     if not isinstance(value, str):
@@ -218,6 +255,16 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
         published = _format_published_date(r.get("publishedDate"))
         source_label = _format_source_label(url)
         date_label = f"发布时间：{published}" if published else "发布时间：未提供可确认日期"
+        attribution = _identify_source_attribution(title, snippet)
+        attribution_line = ""
+        if attribution.get("relation") == "republished":
+            attribution_line = (
+                f"\n   原始媒体线索：{attribution['media']}（搜索结果明确标注来源/转载，尚未独立核实）"
+            )
+        elif attribution.get("relation") == "cited":
+            attribution_line = (
+                f"\n   引用媒体：{attribution['media']}（仅表示内容引用，不代表转载该媒体报道）"
+            )
         metadata = (page_metadata or {}).get(result_index, {})
         metadata_lines = []
         fetch_status = metadata.get("fetch_status", "")
@@ -255,7 +302,7 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
         metadata_text = "".join(f"\n   {item}" for item in metadata_lines)
         out_lines.append(
             f"{count + 1}. {title}\n   {source_label}\n   {date_label}"
-            f"{metadata_text}\n   {snippet}\n   {url}"
+            f"{metadata_text}{attribution_line}\n   {snippet}\n   {url}"
         )
         count += 1
         if count >= limit:
