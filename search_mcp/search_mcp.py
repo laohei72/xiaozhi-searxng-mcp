@@ -60,6 +60,16 @@ SEARXNG_LANGUAGE = os.environ.get("SEARXNG_LANGUAGE", "").strip()
 SEARXNG_TIMEOUT = float(os.environ.get("SEARXNG_TIMEOUT", "12"))
 SEARXNG_MAX_RESULTS = int(os.environ.get("SEARXNG_MAX_RESULTS", "8"))
 SEARXNG_TOKEN = os.environ.get("SEARXNG_TOKEN", "").strip()
+GOOGLE_PRIMARY_ENGINE = os.environ.get("SEARXNG_PRIMARY_ENGINE", "google").strip() or "google"
+GOOGLE_NEWS_ENGINE = os.environ.get("SEARXNG_NEWS_ENGINE", "google news").strip() or "google news"
+DOMESTIC_FALLBACK_ENGINES = os.environ.get(
+    "SEARXNG_FALLBACK_ENGINES", "baidu,360search,sogou,quark"
+).strip()
+DOMESTIC_NEWS_FALLBACK_ENGINES = os.environ.get(
+    "SEARXNG_NEWS_FALLBACK_ENGINES", "baidu,sogou wechat"
+).strip()
+GOOGLE_LANGUAGE = os.environ.get("SEARXNG_PRIMARY_LANGUAGE", "en").strip() or "en"
+FALLBACK_LANGUAGE = os.environ.get("SEARXNG_FALLBACK_LANGUAGE", "zh-CN").strip() or "zh-CN"
 
 if not SEARXNG_URL:
     # 不直接退出，方便 --help / 导入时不崩；真正调用时才报错
@@ -74,7 +84,8 @@ def _log(msg: str):
 
 # ---------------- 核心：调用 SearXNG ----------------
 def searxng_query(query: str, limit: int, time_range: str = "",
-                  categories: str = "", engines: str = "") -> dict:
+                  categories: str = "", engines: str = "",
+                  language: str = "") -> dict:
     """请求 SearXNG，返回解析后的 JSON（或对 rss/csv 做降级处理）。"""
     if not SEARXNG_URL:
         raise RuntimeError("SEARXNG_URL 未配置")
@@ -94,8 +105,9 @@ def searxng_query(query: str, limit: int, time_range: str = "",
     eng = engines or SEARXNG_ENGINES
     if eng:
         params["engines"] = eng
-    if SEARXNG_LANGUAGE:
-        params["language"] = SEARXNG_LANGUAGE
+    selected_language = language or SEARXNG_LANGUAGE
+    if selected_language:
+        params["language"] = selected_language
 
     url = f"{SEARXNG_URL}/search?{urllib.parse.urlencode(params)}"
     headers = {
@@ -131,6 +143,109 @@ def searxng_query(query: str, limit: int, time_range: str = "",
             raise RuntimeError("SearXNG 返回内容不是合法 JSON，请确认 format=json 已开启") from e
     # csv / rss 降级：直接原样返回，由上层包裹
     return {"results": [], "_raw": raw}
+
+
+def _engine_is_unresponsive(data: dict, engine_name: str) -> bool:
+    """Return whether SearXNG explicitly reports the selected engine as unavailable."""
+    target = (engine_name or "").strip().casefold()
+    for item in data.get("unresponsive_engines") or []:
+        if not item:
+            continue
+        reported = str(item[0]).strip().casefold()
+        if reported == target:
+            return True
+    return False
+
+
+def _engine_display_names(engine_list: str) -> str:
+    names = {
+        "baidu": "百度",
+        "360search": "360搜索",
+        "sogou": "搜狗",
+        "quark": "夸克",
+        "sogou wechat": "搜狗微信",
+        "bing": "必应",
+        "bing news": "必应新闻",
+    }
+    engines = [item.strip() for item in (engine_list or "").split(",") if item.strip()]
+    return "、".join(names.get(item.casefold(), item) for item in engines) or "国内备用搜索"
+
+
+def searxng_query_with_fallback(query: str, limit: int, time_range: str = "",
+                                categories: str = "") -> dict:
+    """Use Google first; switch to Chinese engines only when Google fails or returns no usable results."""
+    is_news = categories == "news"
+    primary_engine = GOOGLE_NEWS_ENGINE if is_news else GOOGLE_PRIMARY_ENGINE
+    fallback_engines = (
+        DOMESTIC_NEWS_FALLBACK_ENGINES if is_news else DOMESTIC_FALLBACK_ENGINES
+    )
+    primary_data = None
+    primary_failure = ""
+
+    try:
+        primary_data = searxng_query(
+            query, limit=limit, time_range=time_range, categories=categories,
+            engines=primary_engine, language=GOOGLE_LANGUAGE,
+        )
+        primary_results = primary_data.get("results") or []
+        if primary_results and not _engine_is_unresponsive(primary_data, primary_engine):
+            primary_data["_search_route"] = {
+                "mode": "primary",
+                "engine": primary_engine,
+                "label": "Google News" if is_news else "Google",
+            }
+            _log(f"  -> primary {primary_engine}: success results={len(primary_results)}")
+            return primary_data
+        primary_failure = (
+            "Google 引擎报告无响应"
+            if _engine_is_unresponsive(primary_data, primary_engine)
+            else "Google 未返回可用结果"
+        )
+    except Exception as exc:  # noqa: BLE001
+        primary_failure = f"Google 请求失败（{type(exc).__name__}）"
+
+    _log(f"  -> {primary_failure}; switching to domestic fallback")
+    if not fallback_engines:
+        if primary_data and primary_data.get("results"):
+            primary_data["_search_route"] = {
+                "mode": "primary_partial",
+                "engine": primary_engine,
+                "label": "Google（部分结果）",
+                "reason": primary_failure,
+            }
+            return primary_data
+        raise RuntimeError(f"{primary_failure}，且未配置国内备用搜索引擎")
+
+    try:
+        fallback_data = searxng_query(
+            query, limit=limit, time_range=time_range, categories=categories,
+            engines=fallback_engines, language=FALLBACK_LANGUAGE,
+        )
+    except Exception as fallback_exc:  # noqa: BLE001
+        if primary_data and primary_data.get("results"):
+            primary_data["_search_route"] = {
+                "mode": "primary_partial",
+                "engine": primary_engine,
+                "label": "Google（部分结果）",
+                "reason": primary_failure,
+            }
+            _log("  -> domestic fallback failed; returning partial Google results")
+            return primary_data
+        raise RuntimeError(
+            f"{primary_failure}；国内备用搜索也失败（{type(fallback_exc).__name__}）"
+        ) from fallback_exc
+
+    fallback_data["_search_route"] = {
+        "mode": "fallback",
+        "engine": fallback_engines,
+        "label": _engine_display_names(fallback_engines),
+        "reason": primary_failure,
+    }
+    _log(
+        f"  -> fallback {fallback_engines}: "
+        f"results={len(fallback_data.get('results') or [])}"
+    )
+    return fallback_data
 
 
 def _format_source_label(url: str) -> str:
@@ -373,12 +488,23 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None,
         if content:
             out_lines.append(f"【资料】{box.get('infobox', '')} {content}".strip())
 
-    # 2) 常规结果
+    # 2) 实际搜索引擎及主备切换状态
+    route = data.get("_search_route") or {}
+    if route:
+        out_lines.append(f"【搜索引擎】{route.get('label') or route.get('engine') or '未知'}")
+        if route.get("mode") == "fallback":
+            out_lines.append(
+                f"【主备切换】Google 不可用，已切换国内备用引擎（{route.get('reason', '主力引擎无可用结果')}）"
+            )
+        elif route.get("mode") == "primary_partial":
+            out_lines.append("【主备状态】Google 部分响应；国内备用不可用，以下为已取得的 Google 结果")
+
+    # 3) 常规结果
     results = data.get("results") or []
     if not results:
         if data.get("_raw"):
-            return data["_raw"][:1500]
-        return "没有找到相关结果。"
+            return "\\n".join(out_lines + [data["_raw"][:1500]])
+        return "\\n".join(out_lines + ["没有找到相关结果。"])
 
     seen = set()
     count = 0
@@ -516,8 +642,9 @@ def web_search(query: str, limit: int = 5,
     limit = max(1, min(int(limit or 5), SEARXNG_MAX_RESULTS))
     _log(f"search: q={query!r} limit={limit} time_range={time_range!r} cat={categories!r}")
     try:
-        data = searxng_query(query, limit=limit, time_range=time_range,
-                             categories=categories)
+        data = searxng_query_with_fallback(
+            query, limit=limit, time_range=time_range, categories=categories
+        )
         text = _fmt_results(data, limit)
         _log(f"  -> {len(text)} chars, {len(data.get('results') or [])} raw results")
         return text
@@ -538,7 +665,9 @@ def search_news(topic: str, limit: int = 5) -> str:
     limit = max(1, min(int(limit or 5), SEARXNG_MAX_RESULTS))
     _log(f"news: topic={topic!r} limit={limit}")
     try:
-        data = searxng_query(topic, limit=limit, categories="news", time_range="week")
+        data = searxng_query_with_fallback(
+            topic, limit=limit, categories="news", time_range="week"
+        )
         news_results = data.get("results") or []
         page_metadata = enrich_results(news_results, max_pages=3)
         for index, metadata in sorted(page_metadata.items()):
@@ -619,7 +748,7 @@ def _run_server(transport: str, host: str, port: int):
 
 def _selftest(q):
     try:
-        data = searxng_query(q, limit=5)
+        data = searxng_query_with_fallback(q, limit=5)
         return _fmt_results(data, 5)
     except Exception as e:  # noqa: BLE001
         return f"失败: {e}"
