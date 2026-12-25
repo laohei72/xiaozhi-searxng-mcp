@@ -55,10 +55,13 @@ class NewsDiscoveryTests(unittest.TestCase):
         self.assertEqual(summary["observation_count"], 2)
         self.assertEqual(summary["new_candidate_count"], 1)
 
-        with sqlite3.connect(self.db_path) as db:
+        db = sqlite3.connect(self.db_path)
+        try:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM news_candidates").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM news_observations").fetchone()[0], 2)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM discovery_runs").fetchone()[0], 1)
+        finally:
+            db.close()
         latest = service.list_latest(5)
         self.assertEqual(len(latest), 1)
         self.assertEqual(latest[0]["query_hits"], 2)
