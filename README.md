@@ -203,6 +203,19 @@ curl "http://你的SearXNG/search?q=test&format=json"
 | `topic` | string | 新闻主题 |
 | `limit` | int | 条数 1–8，默认 5 |
 
+### `get_hot_news`
+按需从 NewsNow 公共 API 获取平台当前热榜，不建立本地新闻数据库、不启动后台采集任务。
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `platform` | string | 平台中文名或 NewsNow ID；支持多个平台逗号分隔；`all` / `全部` 获取默认国内综合热榜 |
+| `limit` | int | 每个平台返回条数 1–20，默认 5 |
+
+默认平台：百度、微博、知乎、抖音、哔哩哔哩、百度贴吧、今日头条、澎湃新闻。
+也支持财联社、华尔街见闻、36氪、IT之家、少数派、稀土掘金、Hacker News、Product Hunt 等。
+
+数据接口：`https://newsnow.busiyi.world/api/s?id={platform_id}`。
+
 ---
 
 ## 接入其他 MCP 客户端
