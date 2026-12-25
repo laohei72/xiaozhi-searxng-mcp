@@ -59,6 +59,11 @@ class NewsDiscoveryTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM news_candidates").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM news_observations").fetchone()[0], 2)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM discovery_runs").fetchone()[0], 1)
+        latest = service.list_latest(5)
+        self.assertEqual(len(latest), 1)
+        self.assertEqual(latest[0]["query_hits"], 2)
+        self.assertIn("global", latest[0]["regions"])
+        self.assertIn("china", latest[0]["regions"])
 
     def test_one_failed_query_does_not_abort_other_regions(self):
         service = FakeDiscovery(
