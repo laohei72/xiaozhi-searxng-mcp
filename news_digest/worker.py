@@ -16,10 +16,16 @@ from .discovery import DiscoveryConfig, NewsDiscovery
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Xiaozhi automatic daily news discovery worker")
     parser.add_argument("--once", action="store_true", help="run one discovery cycle and exit")
+    parser.add_argument("--list-latest", type=int, default=0,
+                        help="print recent stored candidates as JSON and exit")
     args = parser.parse_args(argv)
 
     interval_minutes = max(5, int(os.environ.get("NEWS_DISCOVERY_INTERVAL_MINUTES", "60")))
     discovery = NewsDiscovery(DiscoveryConfig.from_env())
+
+    if args.list_latest:
+        print(json.dumps(discovery.list_latest(args.list_latest), ensure_ascii=False, indent=2), flush=True)
+        return 0
 
     if args.once:
         print(json.dumps(discovery.run_once(), ensure_ascii=False), flush=True)
