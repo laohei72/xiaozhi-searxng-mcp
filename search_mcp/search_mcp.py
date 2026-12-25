@@ -221,7 +221,143 @@ def _format_page_datetime(value) -> str:
         return ""
 
 
-def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
+def _normalize_article_url(value: str) -> str:
+    """Normalize an article/canonical URL without discarding meaningful query parameters."""
+    try:
+        parsed = urllib.parse.urlsplit((value or "").strip())
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+            return ""
+        host = parsed.hostname.lower().rstrip(".")
+        if host.startswith("www."):
+            host = host[4:]
+        port = parsed.port
+        if port and not ((parsed.scheme.lower() == "http" and port == 80)
+                         or (parsed.scheme.lower() == "https" and port == 443)):
+            host = f"{host}:{port}"
+        ignored = {"fbclid", "gclid", "dclid", "mc_cid", "mc_eid"}
+        query = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        query = [(k, v) for k, v in query
+                 if k.lower() not in ignored and not k.lower().startswith("utm_")]
+        query.sort()
+        path = parsed.path or "/"
+        if path != "/":
+            path = path.rstrip("/")
+        return urllib.parse.urlunsplit((
+            parsed.scheme.lower(), host, path,
+            urllib.parse.urlencode(query, doseq=True), ""
+        ))
+    except (TypeError, ValueError):
+        return ""
+
+
+def _normalize_article_title(value: str) -> str:
+    """Normalize punctuation/spacing only; preserve all meaningful title words."""
+    import unicodedata
+    import re
+    normalized = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    return "".join(ch for ch in normalized if ch.isalnum())
+
+
+def _article_day(result: dict, metadata: dict) -> str:
+    """Return a real publication day, preferring page-declared metadata."""
+    page_value = _format_page_datetime(metadata.get("published"))
+    if page_value:
+        return page_value[:10]
+    return _format_published_date(result.get("publishedDate"))
+
+
+def _article_author(metadata: dict) -> str:
+    import unicodedata
+    return unicodedata.normalize("NFKC", str(metadata.get("author") or "")).casefold().strip()
+
+
+def _same_syndicated_article(left: dict, right: dict,
+                             left_meta: dict, right_meta: dict) -> bool:
+    """Only merge cross-site copies with explicit, matching attribution and date evidence."""
+    from difflib import SequenceMatcher
+
+    left_attr = _identify_source_attribution(
+        left.get("title", ""), left.get("content") or left.get("snippet", "")
+    )
+    right_attr = _identify_source_attribution(
+        right.get("title", ""), right.get("content") or right.get("snippet", "")
+    )
+    if (left_attr.get("relation") != "republished"
+            or right_attr.get("relation") != "republished"
+            or left_attr.get("media") != right_attr.get("media")):
+        return False
+
+    left_title = _normalize_article_title(left.get("title", ""))
+    right_title = _normalize_article_title(right.get("title", ""))
+    if not left_title or not right_title:
+        return False
+
+    left_day = _article_day(left, left_meta)
+    right_day = _article_day(right, right_meta)
+    if not left_day or left_day != right_day:
+        return False
+
+    left_author = _article_author(left_meta)
+    right_author = _article_author(right_meta)
+    if left_author and right_author and left_author != right_author:
+        return False
+
+    if left_title == right_title:
+        return True
+
+    # Fuzzy title matching is allowed only with matching, non-empty author evidence.
+    return bool(
+        left_author and right_author and left_author == right_author
+        and SequenceMatcher(None, left_title, right_title).ratio() >= 0.97
+    )
+
+
+def _deduplicate_news_results(results: list, page_metadata: dict = None) -> list:
+    """Group only high-confidence copies; retain every member's source/date/URL."""
+    page_metadata = page_metadata or {}
+    groups = []
+    for index, result in enumerate(results):
+        url = result.get("url") or ""
+        if not url:
+            continue
+        metadata = page_metadata.get(index, {}) or {}
+        canonical = _normalize_article_url(metadata.get("canonical", ""))
+        normalized_url = _normalize_article_url(url)
+        identity = canonical or normalized_url
+        match = None
+
+        for group in groups:
+            primary_index = group["primary_index"]
+            primary = results[primary_index]
+            primary_meta = page_metadata.get(primary_index, {}) or {}
+            primary_canonical = _normalize_article_url(primary_meta.get("canonical", ""))
+            primary_identity = primary_canonical or _normalize_article_url(primary.get("url", ""))
+
+            # An identical canonical/page URL is the strongest available identity signal.
+            if identity and identity == primary_identity:
+                match = group
+                group["reason"] = "规范化 canonical URL 相同"
+                break
+
+            # Cross-domain syndication requires explicit attribution plus matching article evidence.
+            if _same_syndicated_article(primary, result, primary_meta, metadata):
+                match = group
+                group["reason"] = "明确转载媒体、标题和发布日期匹配"
+                break
+
+        if match:
+            match["member_indices"].append(index)
+        else:
+            groups.append({
+                "primary_index": index,
+                "member_indices": [index],
+                "reason": "",
+            })
+    return groups
+
+
+def _fmt_results(data: dict, limit: int, page_metadata: dict = None,
+                 news_groups: list = None) -> str:
     """把 SearXNG 结果整理成给 LLM 的紧凑文本（越短越省 token、越快）。"""
     out_lines = []
 
@@ -245,7 +381,13 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
 
     seen = set()
     count = 0
-    for result_index, r in enumerate(results):
+    groups = news_groups if news_groups is not None else [
+        {"primary_index": i, "member_indices": [i], "reason": ""}
+        for i, item in enumerate(results) if item.get("url")
+    ]
+    for group in groups:
+        result_index = group["primary_index"]
+        r = results[result_index]
         url = r.get("url", "")
         if not url or url in seen:
             continue
@@ -304,6 +446,33 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
             f"{count + 1}. {title}\n   {source_label}\n   {date_label}"
             f"{metadata_text}{attribution_line}\n   {snippet}\n   {url}"
         )
+
+        # A deduplicated group remains auditable: show every additional page,
+        # its own publication date and explicit attribution instead of discarding it.
+        extra_indices = group.get("member_indices", [result_index])[1:]
+        if extra_indices:
+            out_lines.append(
+                f"   同篇报道的其他页面版本（归并依据：{group.get('reason') or '高置信匹配'}）："
+            )
+            for extra_index in extra_indices:
+                extra = results[extra_index]
+                extra_url = extra.get("url") or ""
+                extra_meta = (page_metadata or {}).get(extra_index, {}) or {}
+                extra_day = _article_day(extra, extra_meta)
+                extra_date = extra_day or "未提供可确认日期"
+                extra_host = urllib.parse.urlsplit(extra_url).hostname or "无法识别"
+                extra_attr = _identify_source_attribution(
+                    extra.get("title", ""),
+                    extra.get("content") or extra.get("snippet", "")
+                )
+                extra_source = (
+                    f"；原始媒体线索：{extra_attr['media']}（明确转载线索，未独立核实）"
+                    if extra_attr.get("relation") == "republished" else ""
+                )
+                out_lines.append(
+                    f"   - 页面网站：{extra_host}；发布时间：{extra_date}"
+                    f"{extra_source}；链接：{extra_url}"
+                )
         count += 1
         if count >= limit:
             break
@@ -378,7 +547,16 @@ def search_news(topic: str, limit: int = 5) -> str:
                 f"modified={'yes' if metadata.get('modified') else 'no'}"
             )
         _log(f"  -> fetched page metadata for {len(page_metadata)} result(s)")
-        return _fmt_results(data, limit, page_metadata=page_metadata)
+        news_groups = _deduplicate_news_results(news_results, page_metadata)
+        duplicate_count = sum(len(group["member_indices"]) - 1 for group in news_groups)
+        _log(
+            f"  -> dedup groups={len(news_groups)} "
+            f"merged_copies={duplicate_count} "
+            f"raw_results={len(news_results)}"
+        )
+        return _fmt_results(
+            data, limit, page_metadata=page_metadata, news_groups=news_groups
+        )
     except Exception as e:  # noqa: BLE001
         _log(f"  !! error: {e!r}")
         return f"新闻搜索失败：{e}"
