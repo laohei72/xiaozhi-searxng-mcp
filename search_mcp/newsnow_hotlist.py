@@ -279,8 +279,10 @@ def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
         for entry in source_items.get(source_id, [])
         if entry["key"] not in shared
     )
-    if unique_total:
+    if unique_total and len(source_ids) > 1:
         output.append("\n【各平台独有热点】（按平台分组，平台内沿用原榜单排名）")
+    elif unique_total:
+        output.append("\n【热榜内容】")
 
     for source_id in source_ids:
         name = PLATFORMS[source_id]
