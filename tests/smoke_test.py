@@ -274,7 +274,7 @@ def main():
         (redirect_response, redirect_connection),
         ValueError("目标地址未通过安全检查"),
     ]) as request_once:
-        assert page.fetch_page_metadata("https://news.example/article") == {}
+        assert page.fetch_page_metadata("https://news.example/article")["fetch_status"] == "error"
         assert request_once.call_count == 2
         request_once.assert_any_call("https://news.example/article")
         request_once.assert_any_call("http://127.0.0.1/private")
@@ -287,7 +287,7 @@ def main():
     redirect_response_2.getheader.return_value = "/next"
     redirect_connection_2 = Mock()
     with patch.object(page, "_request_once", return_value=(redirect_response_2, redirect_connection_2)) as request_once:
-        assert page.fetch_page_metadata("https://news.example/article") == {}
+        assert page.fetch_page_metadata("https://news.example/article")["fetch_status"] == "http_error"
         assert request_once.call_count == page.MAX_REDIRECTS + 1
         assert redirect_response_2.close.call_count == page.MAX_REDIRECTS + 1
         assert redirect_connection_2.close.call_count == page.MAX_REDIRECTS + 1
