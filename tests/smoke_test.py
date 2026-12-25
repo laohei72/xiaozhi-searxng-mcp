@@ -42,7 +42,7 @@ def load_module():
 def main():
     assert os.path.exists(MODULE_PATH), f"找不到模块: {MODULE_PATH}"
     s = load_module()
-    print("[1/9] 模块导入成功")
+    print("[1/10] 模块导入成功")
 
     # ---- 工具注册 ----
     tools = asyncio.run(s.mcp.list_tools())
@@ -50,7 +50,7 @@ def main():
     print("     已注册工具:", names)
     assert "web_search" in names, f"缺少 web_search，实际: {names}"
     assert "search_news" in names, f"缺少 search_news，实际: {names}"
-    print("[2/9] 工具注册正确")
+    print("[2/10] 工具注册正确")
 
     # ---- Google 主力与国内备用路由 ----
     from unittest.mock import patch
