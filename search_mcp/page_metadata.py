@@ -288,7 +288,7 @@ def fetch_page_metadata(url):
             if _looks_like_access_challenge(html, metadata.get("title", "")):
                 metadata["fetch_status"] = "blocked"
                 # Do not present challenge-page metadata as article metadata.
-                for key in ("publisher", "site_name", "author", "published", "modified", "canonical"):
+                for key in ("publisher", "publisher_url", "site_name", "author", "published", "modified", "canonical"):
                     metadata[key] = ""
             else:
                 host = (urllib.parse.urlsplit(current_url).hostname or "").lower()
