@@ -277,7 +277,7 @@ def fetch_page_metadata(url):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("page fetch deadline exceeded")
-            response, connection = _request_once(current_url, timeout=remaining)
+            response, connection = _request_once(current_url, timeout=min(TIMEOUT, remaining))
             try:
                 status_code = int(response.status)
                 content_type = (response.getheader("Content-Type") or "").lower()
