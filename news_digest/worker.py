@@ -46,11 +46,17 @@ def main(argv=None) -> int:
         flush=True,
     )
     while not stop_event.is_set():
+        wait_seconds = interval_minutes * 60
         try:
-            discovery.run_once()
+            summary = discovery.run_once()
+            if summary["successful_queries"] == 0:
+                # A just-started SearXNG may not be ready yet. Retry soon rather
+                # than waiting a full hour after a completely failed first cycle.
+                wait_seconds = min(wait_seconds, 5 * 60)
         except Exception as exc:
             print(f"[news-discovery] cycle_failed error={type(exc).__name__}", flush=True)
-        stop_event.wait(interval_minutes * 60)
+            wait_seconds = min(wait_seconds, 5 * 60)
+        stop_event.wait(wait_seconds)
     print("[news-discovery] worker_stopped", flush=True)
     return 0
 
