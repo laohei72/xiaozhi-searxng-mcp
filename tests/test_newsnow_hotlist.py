@@ -89,7 +89,8 @@ class NewsNowHotlistTests(unittest.TestCase):
                 "status": "success",
                 "updated_time": "",
                 "items": [
-                    {"title": title, "url": "https://example.com/shared"},
+                    {"title": title, "url": "https://example.com/shared",
+                     "extra": {"info": "热度 12345", "diff": 2}},
                     {"title": f"{PLATFORMS[source_id]}独有新闻", "url": "https://example.com/unique"},
                 ],
             }
@@ -99,6 +100,8 @@ class NewsNowHotlistTests(unittest.TestCase):
         self.assertIn("同一条热点新闻！", output)
         self.assertIn("微博热搜第1名", output)
         self.assertIn("百度热搜第1名", output)
+        self.assertIn("热度 12345", output)
+        self.assertIn("排名变化+2", output)
         self.assertEqual(output.count("同一条热点新闻！"), 1)
         self.assertIn("微博热搜独有新闻", output)
         self.assertIn("百度热搜独有新闻", output)
