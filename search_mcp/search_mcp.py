@@ -220,6 +220,18 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
         date_label = f"发布时间：{published}" if published else "发布时间：未提供可确认日期"
         metadata = (page_metadata or {}).get(result_index, {})
         metadata_lines = []
+        fetch_status = metadata.get("fetch_status", "")
+        http_status = metadata.get("http_status")
+        if fetch_status == "blocked":
+            suffix = f"（HTTP {http_status}）" if http_status else ""
+            metadata_lines.append(f"网页抓取状态：访问验证或反自动化拦截{suffix}，未取得文章元数据")
+        elif fetch_status == "http_error":
+            suffix = f"（HTTP {http_status}）" if http_status else ""
+            metadata_lines.append(f"网页抓取状态：HTTP 请求失败{suffix}")
+        elif fetch_status == "unsupported":
+            metadata_lines.append("网页抓取状态：返回非 HTML 内容，未提取文章元数据")
+        elif fetch_status == "error":
+            metadata_lines.append("网页抓取状态：抓取失败，未取得文章元数据")
         if metadata.get("publisher"):
             metadata_lines.append(
                 f"网页声明发布者：{metadata['publisher']}（网页元数据，未独立核实）"
