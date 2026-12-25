@@ -138,7 +138,6 @@ class NewsNowHotlistTests(unittest.TestCase):
         # Heat metadata is retained but is not part of the cross-platform priority calculation.
         self.assertIn("热度 9000", shared_section)
         self.assertIn("热度 8000", shared_section)
-        self.assertIn("\\n", output) if False else None
         self.assertIn("\n【各平台独有热点】", output)
 
     def test_cache_status_is_disclosed(self):
