@@ -185,9 +185,8 @@ def main():
     assert "同篇报道的其他页面版本" in dedup_output, dedup_output
     assert "https://www.8world.com/world/ukraine-12345" in dedup_output, dedup_output
     assert "2026-12-25" in dedup_output, dedup_output
-    print("[5/9] 跨转载去重正确（同篇归并 / 同事件保留 / 引用不合并 / 日期冲突不合并）")
-
     print("[4/9] 新闻来源归属识别正确（明确转载 / 内容引用 / 普通提及区分）")
+    print("[5/9] 跨转载去重正确（同篇归并 / 同事件保留 / 引用不合并 / 日期冲突不合并）")
 
     # ---- 错误降级 ----
     r = s.web_search("test", limit=1)
