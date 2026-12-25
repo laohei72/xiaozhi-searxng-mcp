@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""安全抓取新闻页面，并提取网页自行声明的元数据。
+"""Fetch public news pages with DNS-pinned connections and extract declared metadata.
 
-注意：页面声明的 publisher/datePublished 不是独立事实核验结果。
-仅使用 Python 标准库，避免增加运行时依赖。
+Publisher and date fields are declarations made by the page, not independent verification.
 """
 import ipaddress
 import json
 import socket
-import urllib.error
+import ssl
+import http.client
 import urllib.parse
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 
@@ -20,45 +19,87 @@ MAX_REDIRECTS = 3
 USER_AGENT = "Mozilla/5.0 (compatible; XiaozhiNewsMetadata/1.0)"
 
 
+def _resolve_public_addresses(host, port):
+    """Resolve once; reject the host if ANY answer is not globally routable."""
+    try:
+        literal = ipaddress.ip_address(host)
+        addresses = [literal]
+    except ValueError:
+        records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        addresses = [ipaddress.ip_address(item[4][0].split("%", 1)[0]) for item in records]
+    # Normalize IPv4-mapped IPv6 before checking routability.
+    normalized = [a.ipv4_mapped if getattr(a, "ipv4_mapped", None) else a for a in addresses]
+    if not normalized or any(not address.is_global for address in normalized):
+        raise ValueError("目标解析到非公网 IP，已拒绝")
+    # Deduplicate while preserving resolver order.
+    return list(dict.fromkeys(str(address) for address in normalized))
+
+
 def _validate_target(url):
-    """只允许公网 HTTP(S) 目标，拒绝凭据、特殊端口和非公网地址。"""
+    """Validate URL syntax and return parsed URL, host, port and pinned public IP."""
     try:
         parsed = urllib.parse.urlsplit(url)
         if parsed.scheme not in ("http", "https"):
             raise ValueError("仅允许 HTTP/HTTPS")
         if not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("URL 主机名无效或包含凭据")
-        if parsed.port not in (None, 80, 443):
-            raise ValueError("不允许访问非标准 Web 端口")
+        if parsed.fragment:
+            parsed = parsed._replace(fragment="")
         host = parsed.hostname.rstrip(".").lower()
-        if host in ("localhost",) or host.endswith((".localhost", ".local", ".internal")):
+        if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
             raise ValueError("拒绝本地主机名")
-        try:
-            ip = ipaddress.ip_address(host)
-            addresses = [ip]
-        except ValueError:
-            records = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80),
-                                         type=socket.SOCK_STREAM)
-            addresses = [ipaddress.ip_address(item[4][0]) for item in records]
-        if not addresses or any(not address.is_global for address in addresses):
-            raise ValueError("目标解析到非公网 IP，已拒绝")
-        return parsed
-    except (ValueError, socket.gaierror) as exc:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if port not in (80, 443):
+            raise ValueError("不允许访问非标准 Web 端口")
+        addresses = _resolve_public_addresses(host, port)
+        return parsed, host, port, addresses[0]
+    except (ValueError, socket.gaierror, UnicodeError) as exc:
         raise ValueError("目标地址未通过安全检查：" + str(exc)) from exc
 
 
-class _SafeRedirect(urllib.request.HTTPRedirectHandler):
-    def __init__(self):
-        super().__init__()
-        self.count = 0
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """Connect to the previously validated IP, never resolving the hostname again."""
+    def __init__(self, host, port, pinned_ip, timeout):
+        super().__init__(host, port, timeout=timeout)
+        self._pinned_ip = pinned_ip
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        self.count += 1
-        if self.count > MAX_REDIRECTS:
-            raise ValueError("重定向次数超限")
-        absolute = urllib.parse.urljoin(req.full_url, newurl)
-        _validate_target(absolute)
-        return super().redirect_request(req, fp, code, msg, headers, absolute)
+    def connect(self):
+        self.sock = socket.create_connection((self._pinned_ip, self.port), self.timeout)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Pin TCP destination while retaining hostname-based TLS SNI and cert validation."""
+    def __init__(self, host, port, pinned_ip, timeout):
+        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
+        self._pinned_ip = pinned_ip
+
+    def connect(self):
+        raw_sock = socket.create_connection((self._pinned_ip, self.port), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(raw_sock, server_hostname=self.host)
+        except Exception:
+            raw_sock.close()
+            raise
+
+
+def _request_once(url):
+    parsed, host, port, pinned_ip = _validate_target(url)
+    connection_type = _PinnedHTTPSConnection if parsed.scheme == "https" else _PinnedHTTPConnection
+    connection = connection_type(host, port, pinned_ip, TIMEOUT)
+    path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+    headers = {
+        "Host": parsed.netloc,
+        "User-Agent": USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml",
+        "Connection": "close",
+    }
+    try:
+        connection.request("GET", path, headers=headers)
+        response = connection.getresponse()
+        return response, connection
+    except Exception:
+        connection.close()
+        raise
 
 
 class _MetadataParser(HTMLParser):
@@ -105,19 +146,10 @@ class _MetadataParser(HTMLParser):
     def result(self):
         publisher = self.meta.get("article:publisher") or self.meta.get("publisher") or ""
         site_name = self.meta.get("og:site_name", "")
-        published = (
-            self.meta.get("article:published_time")
-            or self.meta.get("datepublished")
-            or self.meta.get("date")
-            or ""
-        )
-        modified = (
-            self.meta.get("article:modified_time")
-            or self.meta.get("datemodified")
-            or ""
-        )
+        published = (self.meta.get("article:published_time") or self.meta.get("datepublished")
+                     or self.meta.get("date") or "")
+        modified = self.meta.get("article:modified_time") or self.meta.get("datemodified") or ""
         author = self.meta.get("author", "")
-
         for raw_jsonld in self.jsonld_scripts:
             try:
                 payload = json.loads(raw_jsonld)
@@ -133,8 +165,7 @@ class _MetadataParser(HTMLParser):
                         nodes.extend(x for x in graph if isinstance(x, dict))
                     typ = node.get("@type", [])
                     types = [typ] if isinstance(typ, str) else (typ or [])
-                    if any(str(x).lower() in ("newsarticle", "article", "reportage news article")
-                           for x in types):
+                    if any(str(x).lower() in ("newsarticle", "article", "reportage news article") for x in types):
                         pub = node.get("publisher", {})
                         if not publisher and isinstance(pub, dict):
                             publisher = pub.get("name", "")
@@ -152,7 +183,6 @@ class _MetadataParser(HTMLParser):
                                 author = auth
             except (ValueError, TypeError):
                 continue
-
         return {
             "title": " ".join(" ".join(self.title_parts).split())[:300],
             "publisher": str(publisher).strip()[:160],
@@ -171,38 +201,44 @@ def parse_html_metadata(html):
 
 
 def fetch_page_metadata(url):
-    """抓取单个网页；失败返回空元数据，不影响搜索结果。"""
-    empty = {}
+    """Fetch one page; all failures degrade to empty metadata."""
+    current_url = url
     try:
-        _validate_target(url)
-        request = urllib.request.Request(
-            url,
-            headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"},
-        )
-        opener = urllib.request.build_opener(_SafeRedirect())
-        with opener.open(request, timeout=TIMEOUT) as response:
-            content_type = response.headers.get("Content-Type", "").lower()
-            if "html" not in content_type and "xhtml" not in content_type:
-                return empty
-            raw = response.read(MAX_BYTES + 1)
-            if len(raw) > MAX_BYTES:
+        for redirect_count in range(MAX_REDIRECTS + 1):
+            response, connection = _request_once(current_url)
+            try:
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.getheader("Location")
+                    if not location or redirect_count >= MAX_REDIRECTS:
+                        return {}
+                    current_url = urllib.parse.urljoin(current_url, location)
+                    # Next loop re-resolves, validates every DNS answer and pins the new socket.
+                    continue
+                content_type = (response.getheader("Content-Type") or "").lower()
+                if "html" not in content_type and "xhtml" not in content_type:
+                    return {}
+                raw = response.read(MAX_BYTES + 1)
                 raw = raw[:MAX_BYTES]
-            charset = response.headers.get_content_charset() or "utf-8"
-            html = raw.decode(charset, errors="replace")
-        metadata = parse_html_metadata(html)
-        metadata["final_url"] = response.geturl()
-        return metadata
+                charset = "utf-8"
+                for part in content_type.split(";")[1:]:
+                    if part.strip().lower().startswith("charset="):
+                        charset = part.split("=", 1)[1].strip().strip('"') or "utf-8"
+                html = raw.decode(charset, errors="replace")
+            finally:
+                response.close()
+                connection.close()
+            metadata = parse_html_metadata(html)
+            metadata["final_url"] = current_url
+            return metadata
+        return {}
     except Exception:
-        return empty
+        return {}
 
 
 def enrich_results(results, max_pages=3):
-    """并发补充少量新闻结果的页面元数据，保持原始结果顺序。"""
-    selected = []
-    for index, result in enumerate(results):
-        url = result.get("url", "")
-        if url and index < max_pages:
-            selected.append((index, url))
+    """Fetch metadata for a small number of news results, preserving result order."""
+    selected = [(index, result.get("url", "")) for index, result in enumerate(results)
+                if result.get("url", "") and index < max_pages]
     if not selected:
         return {}
     with ThreadPoolExecutor(max_workers=min(3, len(selected))) as pool:
