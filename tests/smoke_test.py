@@ -184,6 +184,32 @@ def main():
     canonical_groups = s._deduplicate_news_results(canonical_results, canonical_metadata)
     assert len(canonical_groups) == 1 and canonical_groups[0]["member_indices"] == [0, 1], canonical_groups
 
+    # 标题轻微改写时，只有作者与来源/日期证据一致才允许模糊匹配。
+    fuzzy_title_a = "俄乌圣诞停火首日双方互相指责对方违反协议并公布各自记录并称停火协议仍然面临严重挑战"
+    fuzzy_title_b = "俄乌圣诞停火首日双方互相指责对方违反协议并公布各方记录并称停火协议仍然面临严重挑战"
+    fuzzy_results = [
+        {"url": "https://wire-a.example/story", "title": fuzzy_title_a,
+         "content": "来源：路透社", "publishedDate": "2026-12-25"},
+        {"url": "https://wire-b.example/story", "title": fuzzy_title_b,
+         "content": "转载自 Reuters", "publishedDate": "2026-12-25"},
+    ]
+    fuzzy_same_author = {
+        0: {"published": "2026-12-25T08:00:00+08:00", "author": "Reuters Staff"},
+        1: {"published": "2026-12-25T08:00:00+08:00", "author": "Reuters Staff"},
+    }
+    fuzzy_groups = s._deduplicate_news_results(fuzzy_results, fuzzy_same_author)
+    assert len(fuzzy_groups) == 1 and fuzzy_groups[0]["member_indices"] == [0, 1], fuzzy_groups
+
+    fuzzy_conflicting_author = {
+        0: {"published": "2026-12-25T08:00:00+08:00", "author": "Reuters Staff"},
+        1: {"published": "2026-12-25T08:00:00+08:00", "author": "Different Reporter"},
+    }
+    fuzzy_conflict_groups = s._deduplicate_news_results(
+        fuzzy_results, fuzzy_conflicting_author
+    )
+    assert len(fuzzy_conflict_groups) == 2, fuzzy_conflict_groups
+    assert all(len(group["member_indices"]) == 1 for group in fuzzy_conflict_groups), fuzzy_conflict_groups
+
     dedup_output = s._fmt_results(
         {"results": dedup_results[:2]}, limit=5,
         page_metadata=dedup_metadata,
