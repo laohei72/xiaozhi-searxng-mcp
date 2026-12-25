@@ -134,7 +134,7 @@ def main():
          "publishedDate": "2026-12-25"},
         {"url": "https://www.8world.com/world/ukraine-12345",
          "title": "俄乌圣诞停火首日互指对方违规",
-         "content": "Reuters via 8world",
+         "content": "via Reuters",
          "publishedDate": "2026-12-25"},
         {"url": "https://sohu.com/a/999",
          "title": "俄乌双方互相指责违反圣诞停火协议",
@@ -184,7 +184,7 @@ def main():
     assert "2026-12-25" in dedup_output, dedup_output
     print("[5/9] 跨转载去重正确（同篇归并 / 同事件保留 / 引用不合并 / 日期冲突不合并）")
 
-    print("[4/8] 新闻来源归属识别正确（明确转载 / 内容引用 / 普通提及区分）")
+    print("[4/9] 新闻来源归属识别正确（明确转载 / 内容引用 / 普通提及区分）")
 
     # ---- 错误降级 ----
     r = s.web_search("test", limit=1)
