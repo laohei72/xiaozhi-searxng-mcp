@@ -106,6 +106,20 @@ class NewsNowHotlistTests(unittest.TestCase):
         self.assertIn("微博热搜独有新闻", output)
         self.assertIn("百度热搜独有新闻", output)
 
+    def test_single_platform_does_not_claim_platform_unique_topics(self):
+        def fake_fetch(source_id, timeout):
+            return {
+                "id": source_id,
+                "status": "success",
+                "updated_time": "",
+                "items": [{"title": "单平台热榜新闻"}],
+            }
+        with patch("search_mcp.newsnow_hotlist._fetch_one", side_effect=fake_fetch):
+            output = fetch_hot_news("百度", 5)
+        self.assertIn("【热榜内容】", output)
+        self.assertNotIn("【各平台独有热点】", output)
+        self.assertIn("单平台热榜新闻", output)
+
     def test_shared_topics_are_ranked_by_platform_coverage_then_rank(self):
         def fake_fetch(source_id, timeout):
             if source_id == "weibo":
