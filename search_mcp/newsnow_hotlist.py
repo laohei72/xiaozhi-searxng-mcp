@@ -147,6 +147,22 @@ def _fetch_one(source_id: str, timeout: float) -> dict:
     }
 
 
+def _normalize_title(title: str) -> str:
+    """Normalize punctuation/spacing only; do not merge semantically similar headlines."""
+    return re.sub(r"[\\W_]+", "", _clean(title, 300).casefold())
+
+
+def _item_url(item: dict) -> str:
+    url = _clean(item.get("url") or item.get("mobileUrl"), 2000)
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme in {"http", "https"} and parsed.hostname:
+            return url
+    except ValueError:
+        pass
+    return ""
+
+
 def _format_item(item: dict, rank: int) -> str:
     title = _clean(item.get("title"), 300)
     if not title:
@@ -162,15 +178,10 @@ def _format_item(item: dict, rank: int) -> str:
     published = _timestamp(item.get("pubDate"))
     if published:
         lines.append(f"   条目时间：{published}")
-    url = _clean(item.get("url") or item.get("mobileUrl"), 2000)
-    try:
-        parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme in {"http", "https"} and parsed.hostname:
-            lines.append(f"   链接：{url}")
-    except ValueError:
-        pass
-    return "\n".join(lines)
-
+    url = _item_url(item)
+    if url:
+        lines.append(f"   链接：{url}")
+    return "\\n".join(lines)
 
 def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
     """Fetch current hot-list items on demand; nothing is persisted locally."""
@@ -189,28 +200,86 @@ def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
             except Exception as exc:
                 failures[source_id] = _clean(str(exc), 160) or type(exc).__name__
 
+    # Build a stable, source-ordered snapshot before formatting.
+    source_items: dict[str, list[dict]] = {}
+    title_groups: dict[str, list[tuple[str, int, dict]]] = {}
+    for source_id in source_ids:
+        if source_id not in results:
+            continue
+        selected = []
+        seen_in_source = set()
+        for rank, item in enumerate(results[source_id]["items"][:limit], 1):
+            if not isinstance(item, dict):
+                continue
+            title = _clean(item.get("title"), 300)
+            key = _normalize_title(title)
+            if not title or not key or key in seen_in_source:
+                continue
+            seen_in_source.add(key)
+            selected.append({"rank": rank, "item": item, "key": key})
+            title_groups.setdefault(key, []).append((source_id, rank, item))
+        source_items[source_id] = selected
+
+    # Only exact normalized headline matches are grouped across different platforms.
+    shared = {
+        key: entries for key, entries in title_groups.items()
+        if len({entry[0] for entry in entries}) > 1
+    }
     output = ["NewsNow 当前热榜"]
-    valid_count = 0
+    valid_count = sum(len(items) for items in source_items.values())
+
+    if shared:
+        output.append("\\n【多平台共同热点】（按标题完全匹配归并）")
+        for entries in sorted(
+            shared.values(),
+            key=lambda values: (min(entry[1] for entry in values), values[0][0]),
+        ):
+            source_labels = []
+            for source_id, rank, _item in entries:
+                label = f"{PLATFORMS[source_id]}第{rank}名"
+                if label not in source_labels:
+                    source_labels.append(label)
+            title = _clean(entries[0][2].get("title"), 300)
+            output.append(f"• {title} —— " + "、".join(source_labels))
+            url = next((_item_url(entry[2]) for entry in entries if _item_url(entry[2])), "")
+            if url:
+                output.append(f"  链接：{url}")
+
     for source_id in source_ids:
         name = PLATFORMS[source_id]
         if source_id in failures:
-            output.append(f"\n【{name}】暂时无法获取：{failures[source_id]}")
+            output.append(f"\\n【{name}】暂时无法获取：{failures[source_id]}")
             continue
         result = results[source_id]
         updated = result.get("updated_time")
-        output.append(f"\n【{name}】" + (f"榜单更新时间：{updated}" if updated else ""))
-        items = result["items"][:limit]
+        status_label = "（接口缓存结果）" if result.get("status") == "cache" else ""
+        header = f"\\n【{name}】{status_label}"
+        if updated:
+            header += f"榜单更新时间：{updated}"
+        output.append(header)
+        items = source_items.get(source_id, [])
         if not items:
-            output.append("暂无榜单条目")
+            output.append("暂无有效榜单条目")
             continue
-        for rank, item in enumerate(items, 1):
-            if isinstance(item, dict):
-                formatted = _format_item(item, rank)
-                if formatted:
-                    output.append(formatted)
-                    valid_count += 1
+        visible_count = 0
+        for entry in items:
+            if entry["key"] in shared:
+                continue
+            formatted = _format_item(entry["item"], entry["rank"])
+            if formatted:
+                output.append(formatted)
+                visible_count += 1
+        shared_here = sum(
+            1 for entries in shared.values()
+            if any(entry[0] == source_id for entry in entries)
+        )
+        if shared_here:
+            output.append(f"另有 {shared_here} 条与其他平台重复的热点，已在上方合并显示。")
+        if visible_count == 0 and not shared_here:
+            output.append("暂无有效榜单条目")
 
     if valid_count == 0:
         details = "；".join(f"{PLATFORMS[k]}：{v}" for k, v in failures.items())
         raise RuntimeError("没有获取到可用热榜数据" + (f"（{details}）" if details else ""))
-    return "\n".join(line for line in output if line).strip()
+    return "\\n".join(line for line in output if line).strip()
+
