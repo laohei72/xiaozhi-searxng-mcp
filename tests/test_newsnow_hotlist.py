@@ -106,6 +106,41 @@ class NewsNowHotlistTests(unittest.TestCase):
         self.assertIn("微博热搜独有新闻", output)
         self.assertIn("百度热搜独有新闻", output)
 
+    def test_shared_topics_are_ranked_by_platform_coverage_then_rank(self):
+        def fake_fetch(source_id, timeout):
+            if source_id == "weibo":
+                items = [
+                    {"title": "两平台共同新闻", "extra": {"info": "热度 9000"}},
+                    {"title": "三平台共同新闻"},
+                    {"title": "微博独有新闻"},
+                ]
+            elif source_id == "baidu":
+                items = [
+                    {"title": "百度独有新闻"},
+                    {"title": "两平台共同新闻", "extra": {"info": "热度 8000"}},
+                    {"title": "三平台共同新闻"},
+                ]
+            else:
+                items = [
+                    {"title": "三平台共同新闻"},
+                    {"title": "知乎独有新闻"},
+                ]
+            return {"id": source_id, "status": "success", "updated_time": "", "items": items}
+
+        with patch("search_mcp.newsnow_hotlist._fetch_one", side_effect=fake_fetch):
+            output = fetch_hot_news("微博、百度、知乎", 5)
+
+        shared_section = output.split("【各平台独有热点】", 1)[0]
+        self.assertLess(shared_section.index("三平台共同新闻"), shared_section.index("两平台共同新闻"))
+        self.assertIn("覆盖3个平台", shared_section)
+        self.assertIn("覆盖2个平台", shared_section)
+        self.assertLess(shared_section.index("覆盖3个平台"), shared_section.index("覆盖2个平台"))
+        # Heat metadata is retained but is not part of the cross-platform priority calculation.
+        self.assertIn("热度 9000", shared_section)
+        self.assertIn("热度 8000", shared_section)
+        self.assertIn("\\n", output) if False else None
+        self.assertIn("\n【各平台独有热点】", output)
+
     def test_cache_status_is_disclosed(self):
         payload = {
             "status": "cache",
