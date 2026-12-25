@@ -184,9 +184,14 @@ class _MetadataParser(HTMLParser):
                                 author = auth
             except (ValueError, TypeError):
                 continue
+        publisher = str(publisher).strip()
+        publisher_url = ""
+        if publisher.lower().startswith(("https://", "http://")):
+            publisher_url, publisher = publisher[:1000], ""
         return {
             "title": " ".join(" ".join(self.title_parts).split())[:300],
-            "publisher": str(publisher).strip()[:160],
+            "publisher": publisher[:160],
+            "publisher_url": publisher_url,
             "site_name": str(site_name).strip()[:160],
             "author": str(author).strip()[:160],
             "published": str(published).strip()[:80],
