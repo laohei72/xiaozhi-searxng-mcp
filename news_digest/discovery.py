@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Scheduled, keyword-independent news candidate discovery.
+
+This phase only collects and persists candidates. It does not rank, summarize,
+verify, or announce stories; those belong to later 2.4.x stages.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+
+
+@dataclass(frozen=True)
+class QuerySpec:
+    query: str
+    region: str
+    label: str
+    engines: str
+    language: str
+    categories: str = "news"
+
+
+DEFAULT_QUERY_SPECS = (
+    QuerySpec("major world news today", "global", "全球重大新闻", "google news", "en"),
+    QuerySpec("major United States news today", "us", "美国重大新闻", "google news", "en"),
+    QuerySpec("major Europe news today", "europe", "欧洲重大新闻", "google news", "en"),
+    QuerySpec("major Middle East news today", "middle_east", "中东重大新闻", "google news", "en"),
+    QuerySpec("global economy and business major news today", "economy", "全球经济新闻", "google news", "en"),
+    QuerySpec("major technology and artificial intelligence news today", "technology", "科技与人工智能新闻", "google news", "en"),
+    QuerySpec("中国 国内 今日 重大新闻", "china", "中国国内重大新闻", "baidu,sogou wechat", "zh-CN", ""),
+    QuerySpec("中国 政策 经济 社会 最新重要新闻", "china", "中国政策经济社会新闻", "baidu,sogou wechat", "zh-CN", ""),
+    QuerySpec("中国 科技 产业 重大新闻", "china", "中国科技产业新闻", "baidu,sogou wechat", "zh-CN", ""),
+)
+
+
+@dataclass(frozen=True)
+class DiscoveryConfig:
+    searxng_url: str
+    db_path: str = "/data/news.db"
+    timeout_seconds: float = 20.0
+    results_per_query: int = 8
+    token: str = ""
+
+    @classmethod
+    def from_env(cls) -> "DiscoveryConfig":
+        return cls(
+            searxng_url=os.environ.get("SEARXNG_URL", "").rstrip("/"),
+            db_path=os.environ.get("NEWS_DB_PATH", "/data/news.db"),
+            timeout_seconds=max(3.0, float(os.environ.get("SEARXNG_TIMEOUT", "20"))),
+            results_per_query=max(1, min(20, int(os.environ.get("NEWS_RESULTS_PER_QUERY", "8")))),
+            token=os.environ.get("SEARXNG_TOKEN", "").strip(),
+        )
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _normalize_url(value: str) -> tuple[str, str]:
+    """Return a stable HTTP(S) URL and its hostname; reject non-web URLs."""
+    try:
+        parsed = urlsplit(str(value or "").strip())
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+            return "", ""
+        if parsed.username or parsed.password:
+            return "", ""
+        host = parsed.hostname.lower().rstrip(".")
+        port = parsed.port
+        netloc = host
+        if port and not ((parsed.scheme.lower() == "http" and port == 80)
+                         or (parsed.scheme.lower() == "https" and port == 443)):
+            netloc = f"{host}:{port}"
+        ignored = {"fbclid", "gclid", "dclid", "mc_cid", "mc_eid"}
+        query = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+                 if k.lower() not in ignored and not k.lower().startswith("utm_")]
+        query.sort()
+        normalized = urlunsplit((parsed.scheme.lower(), netloc, parsed.path or "/",
+                                 urlencode(query, doseq=True), ""))
+        return normalized, host
+    except (TypeError, ValueError):
+        return "", ""
+
+
+class NewsDiscovery:
+    def __init__(self, config: DiscoveryConfig,
+                 query_specs: Iterable[QuerySpec] = DEFAULT_QUERY_SPECS):
+        if not config.searxng_url:
+            raise ValueError("SEARXNG_URL 未配置")
+        self.config = config
+        self.query_specs = tuple(query_specs)
+        if not self.query_specs:
+            raise ValueError("新闻发现查询列表不能为空")
+        self._initialize_database()
+
+    def _connect(self):
+        connection = sqlite3.connect(self.config.db_path, timeout=30)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=30000")
+        connection.execute("PRAGMA journal_mode=WAL")
+        return connection
+
+    def _initialize_database(self):
+        Path(self.config.db_path).parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS discovery_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    started_at TEXT NOT NULL,
+                    completed_at TEXT NOT NULL,
+                    query_count INTEGER NOT NULL,
+                    successful_queries INTEGER NOT NULL,
+                    observation_count INTEGER NOT NULL,
+                    new_candidate_count INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS news_candidates (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    normalized_url TEXT NOT NULL UNIQUE,
+                    url TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    snippet TEXT NOT NULL,
+                    published_at TEXT NOT NULL,
+                    source_domain TEXT NOT NULL,
+                    first_seen_at TEXT NOT NULL,
+                    last_seen_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS news_observations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id INTEGER NOT NULL REFERENCES discovery_runs(id),
+                    candidate_id INTEGER NOT NULL REFERENCES news_candidates(id),
+                    region TEXT NOT NULL,
+                    query_label TEXT NOT NULL,
+                    search_engine TEXT NOT NULL,
+                    observed_at TEXT NOT NULL,
+                    UNIQUE(run_id, candidate_id, query_label)
+                );
+                CREATE INDEX IF NOT EXISTS idx_candidates_last_seen
+                    ON news_candidates(last_seen_at);
+                CREATE INDEX IF NOT EXISTS idx_observations_run
+                    ON news_observations(run_id);
+            """)
+
+    def _search_query(self, spec: QuerySpec) -> list[dict]:
+        params = {
+            "q": spec.query,
+            "format": "json",
+            "safesearch": "0",
+            "engines": spec.engines,
+            "language": spec.language,
+            "time_range": "day",
+            "limit": str(self.config.results_per_query),
+        }
+        if spec.categories:
+            params["categories"] = spec.categories
+        request = urllib.request.Request(
+            f"{self.config.searxng_url}/search?{urllib.parse.urlencode(params)}",
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; XiaozhiDailyNewsDiscovery/1.0)",
+                "Accept": "application/json",
+                **({"Authorization": f"Bearer {self.config.token}"} if self.config.token else {}),
+            },
+        )
+        with urllib.request.urlopen(request, timeout=self.config.timeout_seconds) as response:
+            payload = json.loads(response.read().decode("utf-8", errors="replace"))
+        if not isinstance(payload, dict) or not isinstance(payload.get("results", []), list):
+            raise ValueError("SearXNG 返回结构不符合预期")
+        unresponsive = payload.get("unresponsive_engines") or []
+        if unresponsive:
+            names = ",".join(str(item[0]) for item in unresponsive if item)[:160]
+            print(f"[news-discovery] warning: query={spec.label!r} unresponsive={names}", flush=True)
+        return payload.get("results") or []
+
+    @staticmethod
+    def _candidate_from_result(result: dict):
+        if not isinstance(result, dict):
+            return None
+        url = str(result.get("url") or "").strip()
+        normalized_url, domain = _normalize_url(url)
+        title = " ".join(str(result.get("title") or "").split())[:1000]
+        if not normalized_url or not title:
+            return None
+        snippet = " ".join(str(result.get("content") or result.get("snippet") or "").split())[:4000]
+        published = result.get("publishedDate")
+        published_at = str(published).strip()[:100] if published is not None else ""
+        engine = str(result.get("engine") or "")[:120]
+        return {
+            "normalized_url": normalized_url,
+            "url": url[:2000],
+            "title": title,
+            "snippet": snippet,
+            "published_at": published_at,
+            "source_domain": domain[:255],
+            "search_engine": engine,
+        }
+
+    def run_once(self) -> dict:
+        started_at = _utc_now()
+        observed_at = started_at
+        observations = []
+        successful_queries = 0
+        for spec in self.query_specs:
+            try:
+                results = self._search_query(spec)
+                successful_queries += 1
+                for result in results[:self.config.results_per_query]:
+                    candidate = self._candidate_from_result(result)
+                    if candidate:
+                        observations.append((spec, candidate))
+                print(
+                    f"[news-discovery] query={spec.label!r} region={spec.region} "
+                    f"results={len(results)} candidates={sum(1 for s, _ in observations if s == spec)}",
+                    flush=True,
+                )
+            except Exception as exc:
+                print(
+                    f"[news-discovery] query_failed={spec.label!r} error={type(exc).__name__}",
+                    flush=True,
+                )
+
+        completed_at = _utc_now()
+        new_candidate_count = 0
+        with self._connect() as db:
+            cursor = db.execute(
+                """INSERT INTO discovery_runs
+                   (started_at, completed_at, query_count, successful_queries,
+                    observation_count, new_candidate_count)
+                   VALUES (?, ?, ?, ?, 0, 0)""",
+                (started_at, completed_at, len(self.query_specs), successful_queries),
+            )
+            run_id = cursor.lastrowid
+            for spec, candidate in observations:
+                existing = db.execute(
+                    "SELECT id FROM news_candidates WHERE normalized_url=?",
+                    (candidate["normalized_url"],),
+                ).fetchone()
+                if existing:
+                    candidate_id = existing["id"]
+                    db.execute(
+                        """UPDATE news_candidates
+                           SET last_seen_at=?, title=?, snippet=?,
+                               published_at=CASE WHEN ? <> '' THEN ? ELSE published_at END
+                           WHERE id=?""",
+                        (observed_at, candidate["title"], candidate["snippet"],
+                         candidate["published_at"], candidate["published_at"], candidate_id),
+                    )
+                else:
+                    inserted = db.execute(
+                        """INSERT INTO news_candidates
+                           (normalized_url, url, title, snippet, published_at,
+                            source_domain, first_seen_at, last_seen_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (candidate["normalized_url"], candidate["url"], candidate["title"],
+                         candidate["snippet"], candidate["published_at"], candidate["source_domain"],
+                         observed_at, observed_at),
+                    )
+                    candidate_id = inserted.lastrowid
+                    new_candidate_count += 1
+                db.execute(
+                    """INSERT OR IGNORE INTO news_observations
+                       (run_id, candidate_id, region, query_label, search_engine, observed_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (run_id, candidate_id, spec.region, spec.label,
+                     candidate["search_engine"] or spec.engines, observed_at),
+                )
+            db.execute(
+                """UPDATE discovery_runs SET observation_count=?, new_candidate_count=?
+                   WHERE id=?""",
+                (len(observations), new_candidate_count, run_id),
+            )
+
+        summary = {
+            "run_id": run_id,
+            "query_count": len(self.query_specs),
+            "successful_queries": successful_queries,
+            "observation_count": len(observations),
+            "new_candidate_count": new_candidate_count,
+            "completed_at": completed_at,
+        }
+        print(f"[news-discovery] run_complete {json.dumps(summary, ensure_ascii=False)}", flush=True)
+        return summary
