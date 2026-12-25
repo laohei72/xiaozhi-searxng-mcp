@@ -238,6 +238,10 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
             metadata_lines.append(
                 f"网页声明发布者：{metadata['publisher']}（网页元数据，未独立核实）"
             )
+        if metadata.get("publisher_url"):
+            metadata_lines.append(
+                f"网页声明发布者链接：{metadata['publisher_url']}（网页元数据，未独立核实）"
+            )
         if metadata.get("site_name"):
             metadata_lines.append(f"网页声明站点名称：{metadata['site_name']}（网页元数据）")
         page_published = _format_page_datetime(metadata.get("published"))
