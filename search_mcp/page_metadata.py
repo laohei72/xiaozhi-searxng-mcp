@@ -103,12 +103,8 @@ class _MetadataParser(HTMLParser):
             self.current_jsonld.append(data)
 
     def result(self):
-        publisher = (
-            self.meta.get("article:publisher")
-            or self.meta.get("publisher")
-            or self.meta.get("og:site_name")
-            or ""
-        )
+        publisher = self.meta.get("article:publisher") or self.meta.get("publisher") or ""
+        site_name = self.meta.get("og:site_name", "")
         published = (
             self.meta.get("article:published_time")
             or self.meta.get("datepublished")
@@ -160,6 +156,7 @@ class _MetadataParser(HTMLParser):
         return {
             "title": " ".join(" ".join(self.title_parts).split())[:300],
             "publisher": str(publisher).strip()[:160],
+            "site_name": str(site_name).strip()[:160],
             "author": str(author).strip()[:160],
             "published": str(published).strip()[:80],
             "modified": str(modified).strip()[:80],
