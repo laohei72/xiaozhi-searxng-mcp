@@ -139,6 +139,41 @@ class NewsDiscoveryTests(unittest.TestCase):
             {item["freshness_status"] for item in latest}, {"fresh", "unknown"}
         )
 
+    def test_existing_undated_candidate_becomes_stale_when_date_is_later_known(self):
+        service = FakeDiscovery(
+            self.config, self.specs,
+            {
+                "全球": [{
+                    "title": "Previously undated",
+                    "url": "https://example.com/previously-undated",
+                }],
+                "国内": [],
+            },
+        )
+        first = service.run_once()
+        self.assertEqual(first["unknown_date_result_count"], 1)
+        self.assertEqual(len(service.list_latest(10)), 1)
+
+        service.responses["全球"] = [{
+            "title": "Previously undated",
+            "url": "https://example.com/previously-undated",
+            "publishedDate": (
+                datetime.now(timezone.utc) - timedelta(hours=30)
+            ).isoformat(),
+        }]
+        second = service.run_once()
+        self.assertEqual(second["stale_result_count"], 1)
+        self.assertEqual(service.list_latest(10), [])
+
+        db = sqlite3.connect(self.db_path)
+        try:
+            status = db.execute(
+                "SELECT freshness_status FROM news_candidates"
+            ).fetchone()[0]
+            self.assertEqual(status, "stale")
+        finally:
+            db.close()
+
     def test_persists_candidates_and_deduplicates_same_url(self):
         now = datetime.now(timezone.utc).isoformat()
         shared = {
