@@ -52,6 +52,54 @@ def main():
     assert "search_news" in names, f"缺少 search_news，实际: {names}"
     print("[2/9] 工具注册正确")
 
+    # ---- Google 主力与国内备用路由 ----
+    from unittest.mock import patch
+    google_calls = []
+    def google_ok(query, **kwargs):
+        google_calls.append(kwargs)
+        return {"results": [{"url": "https://www.reuters.com/example", "title": "Google result"}]}
+    with patch.object(s, "searxng_query", side_effect=google_ok):
+        google_data = s.searxng_query_with_fallback("Musk news", limit=3)
+    assert len(google_calls) == 1, google_calls
+    assert google_calls[0]["engines"] == "google", google_calls
+    assert google_calls[0]["language"] == "en", google_calls
+    assert google_data["_search_route"]["mode"] == "primary", google_data
+    assert "Google" in s._fmt_results(google_data, 3), "Google 主力来源标记缺失"
+
+    fallback_calls = []
+    def google_timeout_then_fallback(query, **kwargs):
+        fallback_calls.append(kwargs)
+        if kwargs["engines"] == "google":
+            return {"results": [], "unresponsive_engines": [["google", "timeout"]]}
+        return {"results": [{"url": "https://news.baidu.com/example", "title": "国内备用结果"}]}
+    with patch.object(s, "searxng_query", side_effect=google_timeout_then_fallback):
+        fallback_data = s.searxng_query_with_fallback("Musk news", limit=3)
+    assert [call["engines"] for call in fallback_calls] == [
+        "google", "baidu,360search,sogou,quark"
+    ], fallback_calls
+    assert fallback_calls[1]["language"] == "zh-CN", fallback_calls
+    assert fallback_data["_search_route"]["mode"] == "fallback", fallback_data
+    fallback_text = s._fmt_results(fallback_data, 3)
+    assert "国内备用" in fallback_text and "Google 不可用" in fallback_text, fallback_text
+
+    news_calls = []
+    def google_news_fallback(query, **kwargs):
+        news_calls.append(kwargs)
+        if kwargs["engines"] == "google news":
+            raise TimeoutError("simulated Google News timeout")
+        return {"results": [{"url": "https://news.example.cn/item", "title": "国内新闻"}]}
+    with patch.object(s, "searxng_query", side_effect=google_news_fallback):
+        news_data = s.searxng_query_with_fallback(
+            "Elon Musk", limit=5, categories="news", time_range="week"
+        )
+    assert [call["engines"] for call in news_calls] == [
+        "google news", "baidu,sogou wechat"
+    ], news_calls
+    assert news_calls[0]["language"] == "en", news_calls
+    assert news_calls[1]["language"] == "zh-CN", news_calls
+    assert news_data["_search_route"]["mode"] == "fallback", news_data
+    print("[3/10] Google / Google News 主力路由及国内备用切换正确")
+
     # ---- 结果格式化 ----
     sample = {
         "results": [
@@ -100,7 +148,7 @@ def main():
     assert "已获取网页，但未识别到文章元数据" in sparse_out, sparse_out
     assert "baidu/bing" not in out, "不应把多引擎命中显示为可信度信号"
     assert "无响应" in out, "引擎健康提示缺失"
-    print("[3/9] 新闻搜索结果格式化正确")
+    print("[4/10] 新闻搜索结果格式化正确")
     # ---- 新闻原始媒体归属：只识别明确来源/转载标记，不把普通提及当转载 ----
     assert s._identify_source_attribution("", "来源：路透社（via 8world）") == {
         "media": "路透社", "relation": "republished"
@@ -219,8 +267,8 @@ def main():
     assert "https://www.8world.com/world/ukraine-12345" in dedup_output, dedup_output
     assert "2026-12-25" in dedup_output, dedup_output
     assert "2026-12-25T08:00:00+08:00" in dedup_output, "转载页面的完整发布时间/时区未保留"
-    print("[4/9] 新闻来源归属识别正确（明确转载 / 内容引用 / 普通提及区分）")
-    print("[5/9] 跨转载去重正确（同篇归并 / 同事件保留 / 引用不合并 / 日期冲突不合并）")
+    print("[5/10] 新闻来源归属识别正确（明确转载 / 内容引用 / 普通提及区分）")
+    print("[6/10] 跨转载去重正确（同篇归并 / 同事件保留 / 引用不合并 / 日期冲突不合并）")
 
     # ---- 错误降级 ----
     r = s.web_search("test", limit=1)
@@ -239,7 +287,7 @@ def main():
             f"mcp_config.json 的 {name} 硬编码了 SEARXNG_URL，"
             "会覆盖环境变量，请删除该键改用环境变量传入"
         )
-    print("[6/9] mcp_config.json 未硬编码 SEARXNG_URL")
+    print("[7/10] mcp_config.json 未硬编码 SEARXNG_URL")
 
     # ---- 桥接导入契约 ----
     # bridge.py 必须以 `from xiaozhi_mcp.pipe import main` 导入；
@@ -257,7 +305,7 @@ def main():
                 f"bridge.py 从 '{mod}' 导入 main，应为 'xiaozhi_mcp.pipe'"
                 "（包根不导出 main，会导致 MODE=bridge 启动即 ImportError）"
             )
-    print("[7/9] bridge.py 桥接导入路径正确（xiaozhi_mcp.pipe）")
+    print("[8/10] bridge.py 桥接导入路径正确（xiaozhi_mcp.pipe）")
 
     # ---- 网页元数据解析与 SSRF 防护 ----
     page_spec = importlib.util.spec_from_file_location("page_metadata_service", PAGE_METADATA_PATH)
@@ -332,7 +380,7 @@ def main():
     with patch.object(page, "fetch_page_metadata", return_value={"fetch_status": "blocked", "http_status": 403}):
         enriched_blocked = page.enrich_results([{"url": "https://news.example/article"}])
     assert enriched_blocked[0]["fetch_status"] == "blocked", enriched_blocked
-    print("[8/9] HTML/JSON-LD 解析与访问验证识别正确")
+    print("[9/10] HTML/JSON-LD 解析与访问验证识别正确")
     try:
         page._validate_target("http://127.0.0.1/")
         raise AssertionError("SSRF 防护未拒绝 loopback 地址")
@@ -430,7 +478,7 @@ def main():
         assert redirect_response_2.close.call_count == page.MAX_REDIRECTS + 1
         assert redirect_connection_2.close.call_count == page.MAX_REDIRECTS + 1
 
-    print("[9/9] SSRF 防护与重定向检查正确（DNS 固定 IP / 混合解析拒绝 / scheme-port 匹配 / HTTPS SNI / 重定向重新校验）")
+    print("[10/10] SSRF 防护与重定向检查正确（DNS 固定 IP / 混合解析拒绝 / scheme-port 匹配 / HTTPS SNI / 重定向重新校验）")
 
     print("\n全部冒烟测试通过 ✅")
 
