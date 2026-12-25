@@ -42,7 +42,7 @@ def load_module():
 def main():
     assert os.path.exists(MODULE_PATH), f"找不到模块: {MODULE_PATH}"
     s = load_module()
-    print("[1/7] 模块导入成功")
+    print("[1/8] 模块导入成功")
 
     # ---- 工具注册 ----
     tools = asyncio.run(s.mcp.list_tools())
@@ -50,7 +50,7 @@ def main():
     print("     已注册工具:", names)
     assert "web_search" in names, f"缺少 web_search，实际: {names}"
     assert "search_news" in names, f"缺少 search_news，实际: {names}"
-    print("[2/7] 工具注册正确")
+    print("[2/8] 工具注册正确")
 
     # ---- 结果格式化 ----
     sample = {
@@ -146,7 +146,7 @@ def main():
             f"mcp_config.json 的 {name} 硬编码了 SEARXNG_URL，"
             "会覆盖环境变量，请删除该键改用环境变量传入"
         )
-    print("[4/7] mcp_config.json 未硬编码 SEARXNG_URL")
+    print("[5/8] mcp_config.json 未硬编码 SEARXNG_URL")
 
     # ---- 桥接导入契约 ----
     # bridge.py 必须以 `from xiaozhi_mcp.pipe import main` 导入；
@@ -164,7 +164,7 @@ def main():
                 f"bridge.py 从 '{mod}' 导入 main，应为 'xiaozhi_mcp.pipe'"
                 "（包根不导出 main，会导致 MODE=bridge 启动即 ImportError）"
             )
-    print("[5/7] bridge.py 桥接导入路径正确（xiaozhi_mcp.pipe）")
+    print("[6/8] bridge.py 桥接导入路径正确（xiaozhi_mcp.pipe）")
 
     # ---- 网页元数据解析与 SSRF 防护 ----
     page_spec = importlib.util.spec_from_file_location("page_metadata_service", PAGE_METADATA_PATH)
@@ -239,7 +239,7 @@ def main():
     with patch.object(page, "fetch_page_metadata", return_value={"fetch_status": "blocked", "http_status": 403}):
         enriched_blocked = page.enrich_results([{"url": "https://news.example/article"}])
     assert enriched_blocked[0]["fetch_status"] == "blocked", enriched_blocked
-    print("[6/7] HTML/JSON-LD 解析与访问验证识别正确")
+    print("[7/8] HTML/JSON-LD 解析与访问验证识别正确")
     try:
         page._validate_target("http://127.0.0.1/")
         raise AssertionError("SSRF 防护未拒绝 loopback 地址")
@@ -337,7 +337,7 @@ def main():
         assert redirect_response_2.close.call_count == page.MAX_REDIRECTS + 1
         assert redirect_connection_2.close.call_count == page.MAX_REDIRECTS + 1
 
-    print("[7/7] SSRF 防护与重定向检查正确（DNS 固定 IP / 混合解析拒绝 / scheme-port 匹配 / HTTPS SNI / 重定向重新校验）")
+    print("[8/8] SSRF 防护与重定向检查正确（DNS 固定 IP / 混合解析拒绝 / scheme-port 匹配 / HTTPS SNI / 重定向重新校验）")
 
     print("\n全部冒烟测试通过 ✅")
 
