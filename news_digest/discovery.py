@@ -307,6 +307,7 @@ class NewsDiscovery:
         started_at = _utc_now()
         observed_at = started_at
         observations = []
+        stale_updates = []
         successful_queries = 0
         fresh_result_count = 0
         stale_result_count = 0
@@ -324,6 +325,7 @@ class NewsDiscovery:
                     if status == "stale":
                         stale_result_count += 1
                         query_stale += 1
+                        stale_updates.append((spec, candidate))
                         continue
                     if status == "fresh":
                         fresh_result_count += 1
@@ -357,6 +359,24 @@ class NewsDiscovery:
                 (started_at, completed_at, len(self.query_specs), successful_queries),
             )
             run_id = cursor.lastrowid
+            # If a previously undated/fresh candidate later receives an explicit
+            # old publication date, mark that existing record stale without
+            # inserting a new candidate or exposing it in the active list.
+            for spec, candidate in stale_updates:
+                existing = db.execute(
+                    "SELECT id FROM news_candidates WHERE normalized_url=?",
+                    (candidate["normalized_url"],),
+                ).fetchone()
+                if existing:
+                    db.execute(
+                        """UPDATE news_candidates
+                           SET last_seen_at=?, title=?, snippet=?, published_at=?,
+                               freshness_status='stale'
+                           WHERE id=?""",
+                        (observed_at, candidate["title"], candidate["snippet"],
+                         candidate["published_at"], existing["id"]),
+                    )
+
             for spec, candidate in observations:
                 existing = db.execute(
                     "SELECT id, published_at, freshness_status FROM news_candidates WHERE normalized_url=?",
