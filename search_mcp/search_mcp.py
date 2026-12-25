@@ -503,8 +503,8 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None,
     results = data.get("results") or []
     if not results:
         if data.get("_raw"):
-            return "\\n".join(out_lines + [data["_raw"][:1500]])
-        return "\\n".join(out_lines + ["没有找到相关结果。"])
+            return "\n".join(out_lines + [data["_raw"][:1500]])
+        return "\n".join(out_lines + ["没有找到相关结果。"])
 
     seen = set()
     count = 0
