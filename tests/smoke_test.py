@@ -89,6 +89,10 @@ def main():
         "fetch_status": "blocked", "http_status": 403,
     }})
     assert "访问验证或反自动化拦截（HTTP 403）" in blocked_out, blocked_out
+    timeout_out = s._fmt_results(sample, limit=5, page_metadata={0: {
+        "fetch_status": "timeout",
+    }})
+    assert "网页抓取状态：抓取超时" in timeout_out, timeout_out
     assert "网页声明发布者：" not in blocked_out, "访问验证页面不能冒充文章发布者"
     sparse_out = s._fmt_results(sample, limit=5, page_metadata={0: {
         "fetch_status": "metadata_unavailable",
