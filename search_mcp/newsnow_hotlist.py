@@ -228,15 +228,28 @@ def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
     output = ["NewsNow 当前热榜"]
     valid_count = sum(len(items) for items in source_items.values())
 
+    def shared_priority(entries):
+        # Compare platform coverage first, then ordinal rank positions only.
+        # Heat values from different platforms are intentionally never compared.
+        ranks = [rank for _, rank, _ in entries]
+        source_positions = [source_ids.index(source_id) for source_id, _, _ in entries]
+        return (
+            -len({source_id for source_id, _, _ in entries}),
+            min(ranks),
+            sum(ranks) / len(ranks),
+            min(source_positions),
+            _normalize_title(_clean(entries[0][2].get("title"), 300)),
+        )
+
     if shared:
-        output.append("\\n【多平台共同热点】（按标题完全匹配归并）")
-        for entries in sorted(
-            shared.values(),
-            key=lambda values: (min(entry[1] for entry in values), values[0][0]),
-        ):
+        output.append("\\n【多平台共同热点】（按覆盖平台数、榜单名次排序；相同标题只展示一次）")
+        ordered_shared = sorted(shared.values(), key=shared_priority)
+        for index, entries in enumerate(ordered_shared, 1):
             source_labels = []
             for source_id, rank, item in entries:
                 label = f"{PLATFORMS[source_id]}第{rank}名"
+                if results[source_id].get("status") == "cache":
+                    label += "（缓存数据）"
                 extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
                 details = []
                 info = _clean(extra.get("info"), 80)
@@ -253,10 +266,21 @@ def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
                 if label not in source_labels:
                     source_labels.append(label)
             title = _clean(entries[0][2].get("title"), 300)
-            output.append(f"• {title} —— " + "、".join(source_labels))
+            platform_count = len({entry[0] for entry in entries})
+            output.append(
+                f"{index}. {title} —— 覆盖{platform_count}个平台：" + "、".join(source_labels)
+            )
             url = next((_item_url(entry[2]) for entry in entries if _item_url(entry[2])), "")
             if url:
-                output.append(f"  链接：{url}")
+                output.append(f"   链接：{url}")
+
+    unique_total = sum(
+        1 for source_id in source_ids
+        for entry in source_items.get(source_id, [])
+        if entry["key"] not in shared
+    )
+    if unique_total:
+        output.append("\\n【各平台独有热点】（按平台分组，平台内沿用原榜单排名）")
 
     for source_id in source_ids:
         name = PLATFORMS[source_id]
@@ -264,32 +288,22 @@ def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
             output.append(f"\\n【{name}】暂时无法获取：{failures[source_id]}")
             continue
         result = results[source_id]
+        items = [
+            entry for entry in source_items.get(source_id, [])
+            if entry["key"] not in shared
+        ]
+        if not items:
+            continue
         updated = result.get("updated_time")
         status_label = "（接口缓存结果）" if result.get("status") == "cache" else ""
         header = f"\\n【{name}】{status_label}"
         if updated:
             header += f"榜单更新时间：{updated}"
         output.append(header)
-        items = source_items.get(source_id, [])
-        if not items:
-            output.append("暂无有效榜单条目")
-            continue
-        visible_count = 0
         for entry in items:
-            if entry["key"] in shared:
-                continue
             formatted = _format_item(entry["item"], entry["rank"])
             if formatted:
                 output.append(formatted)
-                visible_count += 1
-        shared_here = sum(
-            1 for entries in shared.values()
-            if any(entry[0] == source_id for entry in entries)
-        )
-        if shared_here:
-            output.append(f"另有 {shared_here} 条与其他平台重复的热点，已在上方合并显示。")
-        if visible_count == 0 and not shared_here:
-            output.append("暂无有效榜单条目")
 
     if valid_count == 0:
         details = "；".join(f"{PLATFORMS[k]}：{v}" for k, v in failures.items())
