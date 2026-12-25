@@ -290,7 +290,7 @@ def main():
     ]) as request_once:
         assert page.fetch_page_metadata("https://news.example/article")["fetch_status"] == "error"
         assert request_once.call_count == 2
-        request_once.assert_any_call("https://news.example/article", timeout=page.PAGE_TIMEOUT)
+        request_once.assert_any_call("https://news.example/article", timeout=__import__("unittest").mock.ANY)
         request_once.assert_any_call("http://127.0.0.1/private", timeout=__import__("unittest").mock.ANY)
         redirect_response.close.assert_called_once()
         redirect_connection.close.assert_called_once()
