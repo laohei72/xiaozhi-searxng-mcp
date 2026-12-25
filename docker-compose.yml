@@ -39,11 +39,11 @@ services:
   # 桥接进程会自己按 mcp_config.json 拉起 search_mcp.py 子进程，
   # 因此【不需要】单独的 mcp-stdio 容器。
   bridge:
-    # build:
-    #   context: .
-    #   args:
-    #     MCP_BRIDGE_SDK: "1"        # 桥接模式必须带上桥接 SDK
-    image: ghcr.io/kid941005/xiaozhi-searxng-mcp:latest
+    build:
+      context: .
+      args:
+        MCP_BRIDGE_SDK: "1"
+    image: xiaozhi-searxng-mcp:bridge
     container_name: xiaozhi-mcp-bridge
     restart: unless-stopped
     profiles: ["bridge", "all"]
@@ -88,7 +88,7 @@ services:
     restart: unless-stopped
     profiles: ["all"]
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./searxng:/etc/searxng:rw
     environment:

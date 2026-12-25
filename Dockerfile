@@ -19,7 +19,7 @@ WORKDIR /build
 
 # 编译期依赖（如某些包需要 C 扩展，装完在最终镜像丢弃）
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        gcc build-essential \
+        git ca-certificates gcc build-essential \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

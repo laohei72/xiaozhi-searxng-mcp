@@ -67,7 +67,7 @@ def main():
     cfg = load_config()
     print("=" * 60)
     print("xiaozhi MCP 桥接已启动")
-    print(f"接入点  : {endpoint[:48]}...{endpoint[-8:]}")
+    print("接入点  : 已配置（Token 已隐藏）")
     print(f"配置    : {os.environ.get('MCP_CONFIG')}")
     if cfg:
         servers = cfg.get("mcpServers", {})

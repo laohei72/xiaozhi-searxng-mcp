@@ -19,7 +19,7 @@ echo "MCP_TRANSPORT : ${MCP_TRANSPORT:-stdio}"
 echo "SEARXNG_URL   : ${SEARXNG_URL:-(未设置)}"
 if [ "$MODE" = "bridge" ]; then
     # 只打印 token 前 30 字符，避免日志泄露
-    echo "MCP_ENDPOINT  : $(echo "$MCP_ENDPOINT" | cut -c1-30)..."
+    echo "MCP_ENDPOINT  : configured (token hidden)"
 fi
 echo "============================================================"
 
