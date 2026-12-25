@@ -20,6 +20,7 @@ MAX_BYTES = 512 * 1024
 TIMEOUT = 3.5
 PAGE_TIMEOUT = 9.0
 MAX_REDIRECTS = 3
+USER_AGENT = "Mozilla/5.0 (compatible; XiaozhiNewsMetadata/1.0)"
 _DNS_SLOTS = threading.BoundedSemaphore(3)
 
 
@@ -53,7 +54,6 @@ def _getaddrinfo_with_timeout(host, port, timeout):
     if not succeeded:
         raise result
     return result
-USER_AGENT = "Mozilla/5.0 (compatible; XiaozhiNewsMetadata/1.0)"
 
 
 def _resolve_public_addresses(host, port, timeout=TIMEOUT):
