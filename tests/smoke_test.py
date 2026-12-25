@@ -154,6 +154,11 @@ def main():
     </head></html>""")
     assert jsonld_only["publisher"] == "结构化媒体", jsonld_only
     assert jsonld_only["published"] == "2026-10-16", jsonld_only
+    publisher_link = page.parse_html_metadata(
+        '<html><head><meta property="article:publisher" content="https://www.facebook.com/CNN"></head></html>'
+    )
+    assert publisher_link["publisher"] == "", publisher_link
+    assert publisher_link["publisher_url"] == "https://www.facebook.com/CNN", publisher_link
 
     # 明确识别常见访问验证页面，不尝试绕过验证。
     assert page._looks_like_access_challenge("<html>Verify you are human</html>")
