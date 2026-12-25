@@ -296,3 +296,22 @@ class NewsDiscovery:
         }
         print(f"[news-discovery] run_complete {json.dumps(summary, ensure_ascii=False)}", flush=True)
         return summary
+
+    def list_latest(self, limit: int = 20) -> list[dict]:
+        """Return recent candidates with the regions and query groups that found them."""
+        limit = max(1, min(100, int(limit)))
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT c.title, c.url, c.source_domain, c.published_at,
+                          c.first_seen_at, c.last_seen_at,
+                          COUNT(DISTINCT o.query_label) AS query_hits,
+                          GROUP_CONCAT(DISTINCT o.region) AS regions,
+                          GROUP_CONCAT(DISTINCT o.search_engine) AS engines
+                   FROM news_candidates AS c
+                   LEFT JOIN news_observations AS o ON o.candidate_id=c.id
+                   GROUP BY c.id
+                   ORDER BY c.last_seen_at DESC, c.id DESC
+                   LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
