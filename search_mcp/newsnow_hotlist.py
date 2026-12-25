@@ -202,9 +202,9 @@ def fetch_hot_news(platform: str = "all", limit: int = 5) -> str:
         if not items:
             output.append("暂无榜单条目")
             continue
-        for item in items:
+        for rank, item in enumerate(items, 1):
             if isinstance(item, dict):
-                formatted = _format_item(item, valid_count + 1 if len(source_ids) == 1 else items.index(item) + 1)
+                formatted = _format_item(item, rank)
                 if formatted:
                     output.append(formatted)
                     valid_count += 1
