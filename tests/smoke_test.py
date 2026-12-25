@@ -157,6 +157,14 @@ def main():
     except ValueError:
         pass
 
+    # HTTP/HTTPS 只能使用各自标准端口，避免跨协议端口混淆。
+    for invalid_url in ("http://example.com:443/", "https://example.com:80/"):
+        try:
+            page._validate_target(invalid_url)
+            raise AssertionError("SSRF 防护未拒绝 scheme/port 不匹配：" + invalid_url)
+        except ValueError:
+            pass
+
     # DNS 解析结果必须全部为公网地址，并且返回固定连接 IP。
     from unittest.mock import patch, Mock
     public_record = (None, None, None, None, ("93.184.216.34", 0))
