@@ -4,12 +4,19 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 
-from news_digest.discovery import DEFAULT_QUERY_SPECS, DiscoveryConfig, NewsDiscovery, QuerySpec
+from news_digest.discovery import (
+    DEFAULT_QUERY_SPECS,
+    DiscoveryConfig,
+    NewsDiscovery,
+    QuerySpec,
+    _classify_freshness,
+)
 
 
 class FakeDiscovery(NewsDiscovery):
@@ -74,12 +81,71 @@ class NewsDiscoveryTests(unittest.TestCase):
         self.assertEqual(query["q"], ["world news"])
         self.assertEqual(query["engines"], ["google news"])
 
+    def test_freshness_classification_uses_publication_time_not_discovery_time(self):
+        now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+        self.assertEqual(
+            _classify_freshness(now - timedelta(hours=23), now), "fresh"
+        )
+        self.assertEqual(
+            _classify_freshness(now - timedelta(hours=25), now), "stale"
+        )
+        self.assertEqual(_classify_freshness("", now), "unknown")
+        self.assertEqual(
+            _classify_freshness(now + timedelta(minutes=10), now), "unknown"
+        )
+
+    def test_run_skips_stale_and_keeps_undated_as_unknown(self):
+        now = datetime.now(timezone.utc)
+        fresh = {
+            "title": "Fresh story",
+            "url": "https://example.com/fresh",
+            "publishedDate": (now - timedelta(hours=2)).isoformat(),
+        }
+        stale = {
+            "title": "Old story",
+            "url": "https://example.com/old",
+            "publishedDate": (now - timedelta(hours=30)).isoformat(),
+        }
+        unknown = {
+            "title": "Undated story",
+            "url": "https://example.com/undated",
+        }
+        service = FakeDiscovery(
+            self.config, self.specs,
+            {"全球": [fresh, stale, unknown], "国内": []},
+        )
+        summary = service.run_once()
+        self.assertEqual(summary["fresh_result_count"], 1)
+        self.assertEqual(summary["stale_result_count"], 1)
+        self.assertEqual(summary["unknown_date_result_count"], 1)
+        self.assertEqual(summary["observation_count"], 2)
+        self.assertEqual(summary["new_candidate_count"], 2)
+
+        db = sqlite3.connect(self.db_path)
+        try:
+            rows = db.execute(
+                "SELECT title, freshness_status FROM news_candidates ORDER BY title"
+            ).fetchall()
+            self.assertEqual(rows, [
+                ("Fresh story", "fresh"),
+                ("Undated story", "unknown"),
+            ])
+        finally:
+            db.close()
+
+        latest = service.list_latest(10)
+        self.assertEqual(len(latest), 2)
+        self.assertEqual(
+            {item["freshness_status"] for item in latest}, {"fresh", "unknown"}
+        )
+
     def test_persists_candidates_and_deduplicates_same_url(self):
+        now = datetime.now(timezone.utc).isoformat()
         shared = {
             "title": "A major event",
             "url": "https://example.com/story?utm_source=feed",
             "content": "Summary",
-            "publishedDate": "2026-12-25",
+            "publishedDate": now,
             "engine": "google news",
         }
         service = FakeDiscovery(
@@ -104,7 +170,36 @@ class NewsDiscoveryTests(unittest.TestCase):
         self.assertIn("global", latest[0]["regions"])
         self.assertIn("china", latest[0]["regions"])
 
+    def test_existing_database_is_migrated_and_stale_rows_are_hidden(self):
+        service = NewsDiscovery(self.config, self.specs)
+        db = sqlite3.connect(self.db_path)
+        try:
+            db.execute(
+                """INSERT INTO news_candidates
+                   (normalized_url, url, title, snippet, published_at, source_domain,
+                    first_seen_at, last_seen_at, freshness_status)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                ("https://example.com/old", "https://example.com/old", "Old legacy",
+                 "", "2010-12-29T16:42:21Z", "example.com", "2026-12-25",
+                 "2026-12-25", "fresh"),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        migrated = NewsDiscovery(self.config, self.specs)
+        self.assertEqual(migrated.list_latest(10), [])
+        db = sqlite3.connect(self.db_path)
+        try:
+            status = db.execute(
+                "SELECT freshness_status FROM news_candidates WHERE title='Old legacy'"
+            ).fetchone()[0]
+            self.assertEqual(status, "stale")
+        finally:
+            db.close()
+
     def test_one_failed_query_does_not_abort_other_regions(self):
+        now = datetime.now(timezone.utc).isoformat()
         service = FakeDiscovery(
             self.config, self.specs,
             {
@@ -113,7 +208,7 @@ class NewsDiscoveryTests(unittest.TestCase):
                     "title": "国内新闻",
                     "url": "https://news.example.cn/item/1",
                     "content": "摘要",
-                    "publishedDate": "2026-12-25",
+                    "publishedDate": now,
                 }],
             },
         )
