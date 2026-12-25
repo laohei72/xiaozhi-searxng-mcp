@@ -100,6 +100,7 @@ def main():
     assert "已获取网页，但未识别到文章元数据" in sparse_out, sparse_out
     assert "baidu/bing" not in out, "不应把多引擎命中显示为可信度信号"
     assert "无响应" in out, "引擎健康提示缺失"
+    print("[3/9] 新闻搜索结果格式化正确")
     # ---- 新闻原始媒体归属：只识别明确来源/转载标记，不把普通提及当转载 ----
     assert s._identify_source_attribution("", "来源：路透社（via 8world）") == {
         "media": "路透社", "relation": "republished"
