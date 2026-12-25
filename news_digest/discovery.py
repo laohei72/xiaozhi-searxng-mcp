@@ -38,9 +38,12 @@ DEFAULT_QUERY_SPECS = (
     QuerySpec("major Middle East news today", "middle_east", "中东重大新闻", "google news", "en"),
     QuerySpec("global economy and business major news today", "economy", "全球经济新闻", "google news", "en"),
     QuerySpec("major technology and artificial intelligence news today", "technology", "科技与人工智能新闻", "google news", "en"),
-    QuerySpec("中国 国内 今日 重大新闻", "china", "中国国内重大新闻", "baidu,sogou wechat", "zh-CN", ""),
-    QuerySpec("中国 政策 经济 社会 最新重要新闻", "china", "中国政策经济社会新闻", "baidu,sogou wechat", "zh-CN", ""),
-    QuerySpec("中国 科技 产业 重大新闻", "china", "中国科技产业新闻", "baidu,sogou wechat", "zh-CN", ""),
+    QuerySpec("中国 国内 今日 重大新闻", "china", "中国国内重大新闻（360）", "!360search", "zh-CN", ""),
+    QuerySpec("中国 国内 今日 重大新闻", "china", "中国国内重大新闻（夸克）", "!quark", "zh-CN", ""),
+    QuerySpec("中国 政策 经济 社会 最新重要新闻", "china", "中国政策经济社会新闻（360）", "!360search", "zh-CN", ""),
+    QuerySpec("中国 政策 经济 社会 最新重要新闻", "china", "中国政策经济社会新闻（夸克）", "!quark", "zh-CN", ""),
+    QuerySpec("中国 科技 产业 重大新闻", "china", "中国科技产业新闻（360）", "!360search", "zh-CN", ""),
+    QuerySpec("中国 科技 产业 重大新闻", "china", "中国科技产业新闻（夸克）", "!quark", "zh-CN", ""),
 )
 
 
@@ -159,15 +162,21 @@ class NewsDiscovery:
             """)
 
     def _search_query(self, spec: QuerySpec) -> list[dict]:
+        # Bang syntax pins a query to one verified engine. SearXNG's engines=
+        # selector is retained for the existing Google News primary path.
+        query = spec.query
         params = {
-            "q": spec.query,
+            "q": query,
             "format": "json",
             "safesearch": "0",
-            "engines": spec.engines,
             "language": spec.language,
             "time_range": "day",
             "limit": str(self.config.results_per_query),
         }
+        if spec.engines.startswith("!"):
+            params["q"] = f"{spec.engines} {query}"
+        else:
+            params["engines"] = spec.engines
         if spec.categories:
             params["categories"] = spec.categories
         request = urllib.request.Request(
