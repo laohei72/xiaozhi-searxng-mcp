@@ -5,7 +5,7 @@
 
 覆盖：
   1. 模块可导入、MCP 工具正确注册
-  2. 结果格式化：URL 去重、多引擎置信标记、直答提取、引擎健康提示
+  2. 结果格式化：URL 去重、网站/聚合平台标注、明确日期、直答提取、引擎健康提示
   3. 错误降级：SearXNG 不可达时返回中文错误串，而非抛异常
   4. 配置一致性：mcp_config.json 不硬编码 SEARXNG_URL（否则会覆盖环境变量）
   5. 桥接导入契约：bridge.py 用的 importer 路径必须存在于 xiaozhi_mcp 包
@@ -51,23 +51,30 @@ def main():
     # ---- 结果格式化 ----
     sample = {
         "results": [
-            {"url": "https://a.com/1", "title": "T1", "content": "C1",
+            {"url": "https://www.a.com/1", "title": "T1", "content": "C1",
              "engine": "baidu", "engines": ["baidu", "bing"],
              "publishedDate": "2026-10-11T09:00:00"},
-            {"url": "https://a.com/1", "title": "重复URL", "content": "C2",
+            {"url": "https://www.a.com/1", "title": "重复URL", "content": "C2",
              "engine": "ddg"},
             {"url": "https://a.com/2", "title": "T2", "content": "C3",
-             "engine": "bing"},
+             "engine": "bing", "publishedDate": "not-a-date"},
+            {"url": "https://www.msn.com/news/article", "title": "T3",
+             "content": "C4", "publishedDate": "not-a-date"},
         ],
         "answers": [{"answer": "直答内容 42"}],
         "unresponsive_engines": [["google", "timeout"]],
     }
     out = s._fmt_results(sample, limit=5)
-    assert out.count("https://a.com/1") == 1, "URL 去重失败"
+    assert out.count("https://www.a.com/1") == 1, "URL 去重失败"
     assert "直接答案" in out, "instant answer 未提取"
-    assert "baidu/bing" in out, "多引擎置信标记缺失"
+    assert "页面网站：a.com" in out, "普通网站域名标注缺失"
+    assert "发布时间：2026-10-11" in out, "明确发布日期未提取"
+    assert "页面平台：msn.com" in out, "MSN 聚合平台标注缺失"
+    assert "原始媒体：未确认" in out, "聚合平台原始媒体状态缺失"
+    assert "发布时间：未提供可确认日期" in out, "无效日期未安全降级"
+    assert "baidu/bing" not in out, "不应把多引擎命中显示为可信度信号"
     assert "无响应" in out, "引擎健康提示缺失"
-    print("[3/5] 结果格式化正确（去重 / 直答 / 置信标记 / 健康提示）")
+    print("[3/5] 结果格式化正确（去重 / 网站来源 / 聚合平台 / 日期 / 健康提示）")
 
     # ---- 错误降级 ----
     r = s.web_search("test", limit=1)
