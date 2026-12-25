@@ -23,8 +23,14 @@ SearXNG -> 小智（xiaozhi）MCP 搜索服务
 依赖环境变量：
     SEARXNG_URL        你的 SearXNG 地址，如 http://192.168.1.10:8080
     SEARXNG_FORMAT     json（默认）| csv | rss —— 必须与 SearXNG 侧 formats 开启项一致
-    SEARXNG_ENGINES    可选，逗号分隔，如 google,bing,duckduckgo；留空用实例默认
-    SEARXNG_LANGUAGE   可选，如 zh-CN / all
+    SEARXNG_ENGINES    兼容旧配置；MCP 搜索工具现在按 Google 主力/国内备用路由显式选引擎
+    SEARXNG_LANGUAGE   旧版默认语言；主力与备用分别由下列语言变量控制
+    SEARXNG_PRIMARY_ENGINE      普通搜索主力引擎，默认 google
+    SEARXNG_NEWS_ENGINE         新闻搜索主力引擎，默认 google news
+    SEARXNG_FALLBACK_ENGINES    普通搜索国内备用引擎列表
+    SEARXNG_NEWS_FALLBACK_ENGINES 新闻搜索国内备用引擎列表
+    SEARXNG_PRIMARY_LANGUAGE    Google 搜索语言，默认 en
+    SEARXNG_FALLBACK_LANGUAGE  国内备用搜索语言，默认 zh-CN
     SEARXNG_TIMEOUT    请求超时秒，默认 12
     SEARXNG_MAX_RESULTS 单次最多返回条数上限，默认 8（省 token）
     SEARXNG_TOKEN      可选，若 SearXNG 前面挂了鉴权网关，填 Bearer token
