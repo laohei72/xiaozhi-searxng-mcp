@@ -40,6 +40,7 @@ import argparse
 import urllib.parse
 import urllib.request
 import urllib.error
+from datetime import date as _date
 
 # ---- 兼容 mcp 1.x / 2.x ----
 # 1.x: from mcp.server.fastmcp import FastMCP
@@ -130,6 +131,39 @@ def searxng_query(query: str, limit: int, time_range: str = "",
     return {"results": [], "_raw": raw}
 
 
+def _format_source_label(url: str) -> str:
+    """只标注可从结果 URL 确认的页面网站；不猜测原始媒体。"""
+    try:
+        domain = (urllib.parse.urlsplit(url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        domain = ""
+    if domain.startswith("www."):
+        domain = domain[4:]
+    if not domain:
+        return "页面网站：无法识别；原始媒体：未确认"
+
+    aggregators = {
+        "msn.com",
+        "news.yahoo.com",
+        "news.google.com",
+        "apple.news",
+    }
+    if any(domain == item or domain.endswith("." + item) for item in aggregators):
+        return f"页面平台：{domain}（新闻聚合/分发平台）；原始媒体：未确认"
+    return f"页面网站：{domain}；原始媒体：未单独核实"
+
+
+def _format_published_date(value) -> str:
+    """仅接受明确的 YYYY-MM-DD 日期，避免把相对时间或抓取时间当发布时间。"""
+    if not isinstance(value, str):
+        return ""
+    candidate = value.strip()[:10]
+    try:
+        return _date.fromisoformat(candidate).isoformat()
+    except ValueError:
+        return ""
+
+
 def _fmt_results(data: dict, limit: int) -> str:
     """把 SearXNG 结果整理成给 LLM 的紧凑文本（越短越省 token、越快）。"""
     out_lines = []
@@ -161,13 +195,12 @@ def _fmt_results(data: dict, limit: int) -> str:
         seen.add(url)
         title = (r.get("title") or "").strip()
         snippet = (r.get("content") or r.get("snippet") or "").strip()
-        date = r.get("publishedDate") or ""
-        engines = r.get("engines") or ([r["engine"]] if r.get("engine") else [])
-        # 多引擎命中 = 可信度信号
-        conf = f" [{'/'.join(engines)}]" if len(engines) > 1 else ""
-        if date:
-            snippet = f"({date[:10]}) {snippet}"
-        out_lines.append(f"{count + 1}. {title}{conf}\n   {snippet}\n   {url}")
+        published = _format_published_date(r.get("publishedDate"))
+        source_label = _format_source_label(url)
+        date_label = f"发布时间：{published}" if published else "发布时间：未提供可确认日期"
+        out_lines.append(
+            f"{count + 1}. {title}\n   {source_label}\n   {date_label}\n   {snippet}\n   {url}"
+        )
         count += 1
         if count >= limit:
             break
