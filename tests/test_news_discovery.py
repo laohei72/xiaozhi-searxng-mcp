@@ -3,6 +3,10 @@
 import sqlite3
 import tempfile
 import unittest
+import json
+from io import BytesIO
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 
 from news_digest.discovery import DiscoveryConfig, NewsDiscovery, QuerySpec
@@ -26,7 +30,7 @@ class NewsDiscoveryTests(unittest.TestCase):
         self.db_path = str(Path(self.temp.name) / "news.db")
         self.specs = (
             QuerySpec("world news", "global", "全球", "google news", "en"),
-            QuerySpec("China news", "china", "国内", "baidu,sogou wechat", "zh-CN", ""),
+            QuerySpec("China news", "china", "国内", "!360search", "zh-CN", ""),
         )
         self.config = DiscoveryConfig(
             searxng_url="http://127.0.0.1:8080",
@@ -37,6 +41,38 @@ class NewsDiscoveryTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_default_queries_use_google_news_and_verified_domestic_engines(self):
+        self.assertEqual(len(NewsDiscovery.__init__.__defaults__[0]), 12)
+        specs = NewsDiscovery.__init__.__defaults__[0]
+        self.assertEqual(sum(1 for spec in specs if spec.engines == "google news"), 6)
+        self.assertEqual(sum(1 for spec in specs if spec.engines == "!360search"), 3)
+        self.assertEqual(sum(1 for spec in specs if spec.engines == "!quark"), 3)
+
+    def test_bang_query_pins_domestic_engine_without_engines_parameter(self):
+        service = NewsDiscovery(self.config, self.specs)
+        response = BytesIO(json.dumps({"results": []}).encode("utf-8"))
+        with patch("news_digest.discovery.urllib.request.urlopen", return_value=response) as mocked:
+            service._search_query(QuerySpec(
+                "China news", "china", "国内360", "!360search", "zh-CN", ""
+            ))
+        request = mocked.call_args.args[0]
+        query = parse_qs(urlsplit(request.full_url).query)
+        self.assertEqual(query["q"], ["!360search China news"])
+        self.assertNotIn("engines", query)
+        self.assertEqual(query["language"], ["zh-CN"])
+        self.assertEqual(query["time_range"], ["day"])
+
+    def test_google_news_engine_selector_remains_unchanged(self):
+        service = NewsDiscovery(self.config, self.specs)
+        response = BytesIO(json.dumps({"results": []}).encode("utf-8"))
+        with patch("news_digest.discovery.urllib.request.urlopen", return_value=response) as mocked:
+            service._search_query(QuerySpec(
+                "world news", "global", "全球", "google news", "en"
+            ))
+        query = parse_qs(urlsplit(mocked.call_args.args[0].full_url).query)
+        self.assertEqual(query["q"], ["world news"])
+        self.assertEqual(query["engines"], ["google news"])
 
     def test_persists_candidates_and_deduplicates_same_url(self):
         shared = {
