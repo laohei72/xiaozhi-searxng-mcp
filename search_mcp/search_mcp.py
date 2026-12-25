@@ -190,7 +190,7 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
 
     seen = set()
     count = 0
-    for r in results:
+    for result_index, r in enumerate(results):
         url = r.get("url", "")
         if not url or url in seen:
             continue
@@ -200,7 +200,7 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
         published = _format_published_date(r.get("publishedDate"))
         source_label = _format_source_label(url)
         date_label = f"发布时间：{published}" if published else "发布时间：未提供可确认日期"
-        metadata = (page_metadata or {}).get(results.index(r), {})
+        metadata = (page_metadata or {}).get(result_index, {})
         metadata_lines = []
         if metadata.get("publisher"):
             metadata_lines.append(
@@ -212,10 +212,10 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
             metadata_lines.append(f"网页声明发布时间：{page_published}")
         if page_modified:
             metadata_lines.append(f"网页声明更新时间：{page_modified}")
-        metadata_text = "".join(f"\\n   {item}" for item in metadata_lines)
+        metadata_text = "".join(f"\n   {item}" for item in metadata_lines)
         out_lines.append(
-            f"{count + 1}. {title}\\n   {source_label}\\n   {date_label}"
-            f"{metadata_text}\\n   {snippet}\\n   {url}"
+            f"{count + 1}. {title}\n   {source_label}\n   {date_label}"
+            f"{metadata_text}\n   {snippet}\n   {url}"
         )
         count += 1
         if count >= limit:
