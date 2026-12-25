@@ -166,6 +166,24 @@ def _format_published_date(value) -> str:
         return ""
 
 
+def _format_page_datetime(value) -> str:
+    """保留网页声明的 ISO 日期/时间及其时区；不接受相对时间。"""
+    if not isinstance(value, str):
+        return ""
+    candidate = value.strip()
+    if not candidate:
+        return ""
+    try:
+        if len(candidate) == 10:
+            return _date.fromisoformat(candidate).isoformat()
+        from datetime import datetime
+        normalized = candidate[:-1] + "+00:00" if candidate.endswith(("Z", "z")) else candidate
+        parsed = datetime.fromisoformat(normalized)
+        return parsed.isoformat(timespec="seconds")
+    except ValueError:
+        return ""
+
+
 def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
     """把 SearXNG 结果整理成给 LLM 的紧凑文本（越短越省 token、越快）。"""
     out_lines = []
@@ -208,8 +226,8 @@ def _fmt_results(data: dict, limit: int, page_metadata: dict = None) -> str:
             )
         if metadata.get("site_name"):
             metadata_lines.append(f"网页声明站点名称：{metadata['site_name']}（网页元数据）")
-        page_published = _format_published_date(metadata.get("published"))
-        page_modified = _format_published_date(metadata.get("modified"))
+        page_published = _format_page_datetime(metadata.get("published"))
+        page_modified = _format_page_datetime(metadata.get("modified"))
         if page_published:
             metadata_lines.append(f"网页声明发布时间：{page_published}")
         if page_modified:
