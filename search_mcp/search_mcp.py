@@ -181,6 +181,7 @@ def _identify_source_attribution(title: str, snippet: str) -> dict:
                 rf"(?:来源|稿源|稿件来源|文章来源|原始来源|转载自|转自)\s*[:：]?\s*{escaped}",
                 rf"(?:via|republished\s+from|reprinted\s+from|originally\s+published\s+by|source)\s*[:：]?\s*{escaped}",
                 rf"{escaped}\s*[（(]\s*via\s+[a-z0-9.-]+",
+                rf"{escaped}\s+via\s+[a-z0-9.-]+",
             )
             if any(re.search(pattern, text, re.IGNORECASE) for pattern in republished_patterns):
                 return {"media": display_name, "relation": "republished"}
