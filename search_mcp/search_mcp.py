@@ -713,6 +713,8 @@ def search_news(topic: str, limit: int = 5) -> str:
 def get_hot_news(platform: str = "all", limit: int = 5) -> str:
     """获取 NewsNow 提供的各平台当前热榜，按需实时查询，不保存本地历史。
 
+    返回结果已按播报顺序整理：先列多平台共同热点（按覆盖平台数、榜单名次排序），
+    再列各平台独有热点。不同平台的热度数值不可直接比较。
     用户询问微博热搜、百度热搜、知乎热榜、抖音热点、B站热搜、
     今日头条热榜或「现在有哪些热点」时调用本工具。
     普通新闻检索、事件背景和新闻全文搜索仍使用 web_search / search_news。

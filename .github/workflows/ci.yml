@@ -2,9 +2,9 @@ name: Lint & syntax check
 
 on:
   push:
-    branches: [main, feature/newsnow-hotlist]
+    branches: [main, feature/newsnow-hotlist, feature/newsnow-priority-broadcast]
   pull_request:
-    branches: [main, feature/news-2.4.1-automatic-discovery]
+    branches: [main, feature/news-2.4.1-automatic-discovery, feature/newsnow-hotlist]
 
 # 同一分支的连续推送只保留最新一次，避免排队堆积
 concurrency:
