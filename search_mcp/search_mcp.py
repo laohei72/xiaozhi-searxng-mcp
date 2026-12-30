@@ -50,7 +50,8 @@ import urllib.request
 import urllib.error
 from datetime import date as _date
 
-from page_metadata import enrich_results, fetch_page_article as _fetch_page_article
+from page_metadata import enrich_results
+from firecrawl_article import fetch_firecrawl_article as _fetch_firecrawl_article
 from newsnow_hotlist import fetch_hot_news as _fetch_newsnow_hot_news
 from mediastack_news import (
     fetch_mediastack_news as _fetch_mediastack_news,
@@ -798,17 +799,23 @@ def get_international_news_article(url: str, max_chars: int = 12000) -> str:
         return "无法读取：该链接不是本进程最近30分钟内国际新闻搜索返回的链接。请先重新搜索该新闻。"
     max_chars = max(1000, min(int(max_chars or 12000), 16000))
     _log(f"international_article: source={article.get('source', '')!r} max_chars={max_chars}")
-    result = _fetch_page_article(url, max_chars=max_chars)
+    result = _fetch_firecrawl_article(url, max_chars=max_chars)
     status = result.get("fetch_status")
     if status != "success":
         messages = {
+            "not_configured": "未配置 FIRECRAWL_API_KEY。",
+            "unsafe_url": "原文链接未通过公网地址安全预检。",
             "blocked": "原文网站拒绝访问或要求验证，未尝试绕过限制。",
-            "timeout": "获取原文超时。",
-            "http_error": "原文网站返回 HTTP 错误。",
-            "unsupported": "原文链接不是可读取的 HTML 网页。",
-            "too_large": "原文网页超过安全读取大小限制。",
+            "timeout": "Firecrawl 抓取超时。",
+            "too_large": "Firecrawl 返回内容超过安全读取大小限制。",
             "content_unavailable": "网页已访问，但未能提取出足够的新闻正文。",
-            "extract_error": "新闻正文提取组件发生错误。",
+            "api_auth_error": "Firecrawl API Key 无效或无权调用。",
+            "quota_exceeded": "Firecrawl API 额度不足。",
+            "rate_limited": "Firecrawl 请求过于频繁，请稍后再试。",
+            "api_error": "Firecrawl API 返回 HTTP 错误。",
+            "service_unavailable": "暂时无法连接 Firecrawl 服务。",
+            "invalid_response": "Firecrawl 返回内容无法解析。",
+            "scrape_failed": "Firecrawl 未能抓取该网页。",
         }
         reason = messages.get(status, "原文获取失败。")
         _log(f"  -> article fetch status={status}")
