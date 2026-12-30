@@ -235,7 +235,17 @@ curl "http://你的SearXNG/search?q=test&format=json"
 | `limit` | int | 返回条数 1–10，默认 5 |
 
 数据接口：`https://api.apilayer.net/mediastack/v1/news`。
-需要在本地 `.env` 配置 `MEDIASTACK_ACCESS_KEY`。免费套餐每月 100 次请求，新闻数据延迟约 30 分钟；实时新闻和历史数据需要 Standard 或更高套餐。
+需要在本地 `.env` 配置 `MEDIASTACK_ACCESS_KEY`。 用户要求详细讲述某条搜索结果时，继续调用 `get_international_news_article` 获取原文正文。免费套餐每月 100 次请求，新闻数据延迟约 30 分钟；实时新闻和历史数据需要 Standard 或更高套餐。
+
+### \`get_international_news_article\`
+读取最近一次 \`search_international_news\` 返回的新闻原文链接，提取公开网页中的文章正文，供小智进行中文详细讲述。
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| \`url\` | string | 必须是最近一次国际新闻搜索结果中的原文链接 |
+| \`max_chars\` | int | 正文最大字符数，1000–16000，默认 12000 |
+
+正文提取使用 Trafilatura。网页访问继续使用项目现有的 DNS 公网地址校验、固定 IP 连接、重定向重新校验和访问验证检测。仅读取最近 30 分钟内搜索结果中的链接；不绕过登录、付费墙或反爬验证。正文不可获取时明确返回失败原因，不用标题或摘要补写。
 
 ---
 
