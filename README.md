@@ -123,7 +123,7 @@ curl "http://你的SearXNG/search?q=test&format=json"
 2. 国际新闻或用户明确要求国际媒体报道时，优先调用 search_international_news；
    普通新闻、事件进展和背景资料，以及天气、股价、汇率、赛事、新发布产品等
    实时信息，调用 web_search 或 search_news 查询后再回答，禁止凭记忆编造。
-3. 用户选中某条国际新闻并要求详细内容、具体经过或展开讲述时，必须调用 get_international_news_article，使用最近一次 search_international_news 返回的原文链接；不得只凭标题和摘要扩写。
+3. 用户选中某条国际新闻并要求详细内容、具体经过或展开讲述时，必须调用 get_international_news_article，使用最近一次 search_international_news 返回的原文链接；该工具通过 Firecrawl 获取 Markdown 正文，不得只凭标题和摘要扩写。
 4. 正文获取失败、遇到付费墙或访问验证时，如实说明无法读取，不得绕过限制或编造正文。
 5. 调用前先告知用户「好的，我帮你查一下」，避免长时间静默。
 6. 热榜播报先讲多平台共同热点，再讲各平台独有热点；共同热点优先按覆盖平台数排序，其次参考各平台榜单名次。
@@ -247,7 +247,7 @@ curl "http://你的SearXNG/search?q=test&format=json"
 | `url` | string | 必须是最近一次国际新闻搜索结果中的原文链接 |
 | `max_chars` | int | 正文最大字符数，1000–16000，默认 12000 |
 
-正文提取使用 Trafilatura。网页访问继续使用项目现有的 DNS 公网地址校验、固定 IP 连接、重定向重新校验和访问验证检测。仅读取最近 30 分钟内搜索结果中的链接；不绕过登录、付费墙或反爬验证。正文不可获取时明确返回失败原因，不用标题或摘要补写。
+正文提取使用 Firecrawl Cloud API（`https://api.firecrawl.dev/v2/scrape`），返回 Markdown 主体内容。需要在本地 `.env` 配置 `FIRECRAWL_API_KEY`。调用前仍执行 URL 格式、标准端口及 DNS 公网地址预检；实际网页由 Firecrawl 云端访问，因此本地 DNS 检查不等同于固定云端目标 IP。仅读取最近 30 分钟内 Mediastack 搜索结果中的精确链接，不接受任意用户 URL；不绕过登录、付费墙、robots.txt 或访问验证。正文不可获取时明确返回失败原因，不用标题或摘要补写。每次抓取使用 `maxAge=0` 并关闭缓存存储。
 
 ---
 
