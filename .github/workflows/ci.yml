@@ -48,7 +48,7 @@ jobs:
 
       - name: Mediastack 国际新闻客户端单元测试
         run: python -m unittest discover -s tests -p "test_mediastack_news.py" -v
-      - name: 国际新闻正文提取单元测试
+      - name: Firecrawl 国际新闻正文读取单元测试
         run: python -m unittest discover -s tests -p "test_article_reader.py" -v
 
       - name: 冒烟测试（工具注册 + 结果格式化 + 错误降级 + 配置一致性）
