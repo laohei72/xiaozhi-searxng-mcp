@@ -2,9 +2,9 @@ name: Lint & syntax check
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/newsnow-hotlist]
   pull_request:
-    branches: [main]
+    branches: [main, feature/news-2.4.1-automatic-discovery]
 
 # 同一分支的连续推送只保留最新一次，避免排队堆积
 concurrency:
@@ -42,6 +42,9 @@ jobs:
 
       - name: Ruff 静态检查
         run: ruff check search_mcp/search_mcp.py bridge.py tests/smoke_test.py || true
+
+      - name: NewsNow 热榜客户端单元测试
+        run: python -m unittest discover -s tests -p "test_newsnow_hotlist.py" -v
 
       - name: 冒烟测试（工具注册 + 结果格式化 + 错误降级 + 配置一致性）
         env:
