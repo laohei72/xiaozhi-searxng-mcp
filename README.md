@@ -120,7 +120,8 @@ curl "http://你的SearXNG/search?q=test&format=json"
 【联网搜索规则】
 1. 用户询问平台热搜/热榜（如微博热搜、百度热搜、知乎热榜、抖音热点、
    B站热搜或「现在有什么热点」）时，优先调用 get_hot_news 获取榜单。
-2. 普通新闻、事件进展和背景资料，以及天气、股价、汇率、赛事、新发布产品等
+2. 国际新闻或用户明确要求国际媒体报道时，优先调用 search_international_news；
+   普通新闻、事件进展和背景资料，以及天气、股价、汇率、赛事、新发布产品等
    实时信息，调用 web_search 或 search_news 查询后再回答，禁止凭记忆编造。
 3. 调用前先告知用户「好的，我帮你查一下」，避免长时间静默。
 4. 热榜播报先讲多平台共同热点，再讲各平台独有热点；共同热点优先按覆盖平台数排序，其次参考各平台榜单名次。
@@ -186,6 +187,8 @@ curl "http://你的SearXNG/search?q=test&format=json"
 | `SEARXNG_TIMEOUT` | `12` | 超时秒数 |
 | `SEARXNG_MAX_RESULTS` | `8` | 单次返回上限（省 token） |
 | `SEARXNG_TOKEN` | 空 | SearXNG 前置鉴权时的 Bearer token |
+| `MEDIASTACK_ACCESS_KEY` | 空 | Mediastack API Key；配置后启用国际新闻查询 |
+| `MEDIASTACK_TIMEOUT` | `15` | Mediastack 请求超时秒数 |
 
 ---
 
@@ -217,6 +220,22 @@ curl "http://你的SearXNG/search?q=test&format=json"
 也支持财联社、华尔街见闻、36氪、IT之家、少数派、稀土掘金、Hacker News、Product Hunt 等。
 
 数据接口：`https://newsnow.busiyi.world/api/s?id={platform_id}`。
+
+
+### `search_international_news`
+按需从 Mediastack 获取国际媒体新闻文章，不建立本地新闻数据库、不启动后台采集任务。
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `keywords` | string | 新闻关键词；可留空获取最新新闻 |
+| `countries` | string | 国家代码，逗号分隔，如 `us,gb,fr,de` |
+| `languages` | string | 语言代码，逗号分隔，默认 `en`，支持 `fr/de/zh` 等 |
+| `categories` | string | 类别，如 `business/technology/politics/science` |
+| `sources` | string | Mediastack 来源 ID，逗号分隔 |
+| `limit` | int | 返回条数 1–10，默认 5 |
+
+数据接口：`https://api.apilayer.net/mediastack/v1/news`。
+需要在本地 `.env` 配置 `MEDIASTACK_ACCESS_KEY`。免费套餐每月 100 次请求，新闻数据延迟约 30 分钟；实时新闻和历史数据需要 Standard 或更高套餐。
 
 ---
 

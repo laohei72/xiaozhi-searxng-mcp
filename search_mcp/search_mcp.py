@@ -20,6 +20,7 @@ SearXNG -> 小智（xiaozhi）MCP 搜索服务
     web_search(query, limit, time_range, categories)  联网搜索
     search_news(topic, limit)                          新闻搜索
     get_hot_news(platform, limit)                       平台实时热榜
+    search_international_news(...)                       国际媒体新闻
 
 依赖环境变量：
     SEARXNG_URL        你的 SearXNG 地址，如 http://192.168.1.10:8080
@@ -51,6 +52,7 @@ from datetime import date as _date
 
 from page_metadata import enrich_results
 from newsnow_hotlist import fetch_hot_news as _fetch_newsnow_hot_news
+from mediastack_news import fetch_mediastack_news as _fetch_mediastack_news
 
 # ---- 兼容 mcp 1.x / 2.x ----
 # 1.x: from mcp.server.fastmcp import FastMCP
@@ -733,6 +735,46 @@ def get_hot_news(platform: str = "all", limit: int = 5) -> str:
     except Exception as exc:  # noqa: BLE001
         _log(f"  !! hot-list error: {exc!r}")
         return f"热榜查询失败：{exc}"
+
+
+
+@mcp.tool()
+def search_international_news(keywords: str = "", countries: str = "",
+                              languages: str = "en", categories: str = "",
+                              sources: str = "", limit: int = 5) -> str:
+    """从 Mediastack 查询国际媒体新闻，按发布时间倒序返回。
+
+    用户询问国际新闻、海外媒体报道，或明确要求按国家/语言/媒体筛选新闻时调用。
+    不传关键词时获取最新新闻；默认英语，可指定 en、fr、de、zh 等语言。
+    这与 NewsNow 热榜不同：本工具返回新闻文章，不返回平台热搜榜。
+
+    Args:
+        keywords: 新闻关键词；国际事件建议使用英文关键词。可留空获取最新新闻。
+        countries: 国家代码，逗号分隔，如 us,gb,fr,de；留空表示不限国家。
+        languages: 语言代码，逗号分隔，如 en、fr、de、zh；默认 en。
+        categories: 新闻类别，逗号分隔，如 business、technology、politics、science。
+        sources: Mediastack 来源 ID，逗号分隔；可通过来源查询接口确认 ID。
+        limit: 返回条数，1-10，默认 5。
+    """
+    limit = max(1, min(int(limit or 5), 10))
+    _log(
+        f"international_news: keywords={keywords!r} countries={countries!r} "
+        f"languages={languages!r} categories={categories!r} limit={limit}"
+    )
+    try:
+        result = _fetch_mediastack_news(
+            keywords=keywords,
+            countries=countries,
+            languages=languages,
+            categories=categories,
+            sources=sources,
+            limit=limit,
+        )
+        _log(f"  -> Mediastack response chars={len(result)}")
+        return result
+    except Exception as exc:  # noqa: BLE001
+        _log(f"  !! Mediastack error: {type(exc).__name__}: {exc}")
+        return f"国际新闻查询失败：{exc}"
 
 
 
