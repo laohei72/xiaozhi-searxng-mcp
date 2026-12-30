@@ -8,7 +8,7 @@ import urllib.parse
 from io import BytesIO
 from unittest.mock import patch
 
-from search_mcp.mediastack_news import fetch_mediastack_news
+from search_mcp.mediastack_news import fetch_mediastack_news, get_recent_article
 
 
 class MediastackNewsTests(unittest.TestCase):
@@ -54,6 +54,29 @@ class MediastackNewsTests(unittest.TestCase):
         self.assertIn("Example International", output)
         self.assertIn("2026-12-30T08:30:00+00:00", output)
         self.assertIn("https://example.com/story", output)
+
+    def test_search_registers_article_for_followup_reading(self):
+        payload = {
+            "data": [{
+                "title": "Specific international report",
+                "description": "A short summary.",
+                "url": "https://example.com/full-story",
+                "source": "Example News",
+                "published_at": "2026-12-30T08:30:00+00:00",
+            }]
+        }
+        response = BytesIO(json.dumps(payload).encode("utf-8"))
+        with patch("search_mcp.mediastack_news.urllib.request.urlopen", return_value=response):
+            output = fetch_mediastack_news()
+        self.assertIn("https://example.com/full-story", output)
+        self.assertEqual(
+            get_recent_article("https://example.com/full-story"),
+            {
+                "title": "Specific international report",
+                "source": "Example News",
+                "published": "2026-12-30T08:30:00+00:00",
+            },
+        )
 
     def test_missing_api_key_fails_before_network_request(self):
         with patch.dict(os.environ, {}, clear=True):
