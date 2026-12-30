@@ -2,9 +2,9 @@ name: Lint & syntax check
 
 on:
   push:
-    branches: [main, feature/newsnow-hotlist, feature/newsnow-priority-broadcast, feature/mediastack-international-news]
+    branches: [main, feature/newsnow-hotlist, feature/newsnow-priority-broadcast, feature/mediastack-international-news, feature/international-article-reading]
   pull_request:
-    branches: [main, feature/news-2.4.1-automatic-discovery, feature/newsnow-hotlist, feature/newsnow-priority-broadcast]
+    branches: [main, feature/news-2.4.1-automatic-discovery, feature/newsnow-hotlist, feature/newsnow-priority-broadcast, feature/mediastack-international-news]
 
 # 同一分支的连续推送只保留最新一次，避免排队堆积
 concurrency:
@@ -48,6 +48,8 @@ jobs:
 
       - name: Mediastack 国际新闻客户端单元测试
         run: python -m unittest discover -s tests -p "test_mediastack_news.py" -v
+      - name: Firecrawl 国际新闻正文读取单元测试
+        run: python -m unittest discover -s tests -p "test_article_reader.py" -v
 
       - name: 冒烟测试（工具注册 + 结果格式化 + 错误降级 + 配置一致性）
         env:

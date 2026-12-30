@@ -123,10 +123,12 @@ curl "http://你的SearXNG/search?q=test&format=json"
 2. 国际新闻或用户明确要求国际媒体报道时，优先调用 search_international_news；
    普通新闻、事件进展和背景资料，以及天气、股价、汇率、赛事、新发布产品等
    实时信息，调用 web_search 或 search_news 查询后再回答，禁止凭记忆编造。
-3. 调用前先告知用户「好的，我帮你查一下」，避免长时间静默。
-4. 热榜播报先讲多平台共同热点，再讲各平台独有热点；共同热点优先按覆盖平台数排序，其次参考各平台榜单名次。
-5. 不要横向比较不同平台的热度数值；把结果整理成简短口语播报，不要念 URL 或原始 JSON。
-6. 查询失败时如实说「暂时查不到」，不要编造。
+3. 用户选中某条国际新闻并要求详细内容、具体经过或展开讲述时，必须调用 get_international_news_article，使用最近一次 search_international_news 返回的原文链接；该工具通过 Firecrawl 获取 Markdown 正文，不得只凭标题和摘要扩写。
+4. 正文获取失败、遇到付费墙或访问验证时，如实说明无法读取，不得绕过限制或编造正文。
+5. 调用前先告知用户「好的，我帮你查一下」，避免长时间静默。
+6. 热榜播报先讲多平台共同热点，再讲各平台独有热点；共同热点优先按覆盖平台数排序，其次参考各平台榜单名次。
+7. 不要横向比较不同平台的热度数值；把结果整理成简短口语播报，不要念 URL 或原始 JSON。
+8. 查询失败时如实说「暂时查不到」，不要编造。
 ```
 
 ---
@@ -235,7 +237,17 @@ curl "http://你的SearXNG/search?q=test&format=json"
 | `limit` | int | 返回条数 1–10，默认 5 |
 
 数据接口：`https://api.apilayer.net/mediastack/v1/news`。
-需要在本地 `.env` 配置 `MEDIASTACK_ACCESS_KEY`。免费套餐每月 100 次请求，新闻数据延迟约 30 分钟；实时新闻和历史数据需要 Standard 或更高套餐。
+需要在本地 `.env` 配置 `MEDIASTACK_ACCESS_KEY`。免费套餐每月 100 次请求，返回延迟新闻数据；实时新闻和历史数据需要付费套餐。
+
+### `get_international_news_article`
+读取最近一次 `search_international_news` 返回的新闻原文链接，提取公开网页中的文章正文，供小智进行中文详细讲述。
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `url` | string | 必须是最近一次国际新闻搜索结果中的原文链接 |
+| `max_chars` | int | 正文最大字符数，1000–16000，默认 12000 |
+
+正文提取使用 Firecrawl Cloud API（`https://api.firecrawl.dev/v2/scrape`），返回 Markdown 主体内容。需要在本地 `.env` 配置 `FIRECRAWL_API_KEY`。调用前仍执行 URL 格式、标准端口及 DNS 公网地址预检；实际网页由 Firecrawl 云端访问，因此本地 DNS 检查不等同于固定云端目标 IP。仅读取最近 30 分钟内 Mediastack 搜索结果中的精确链接，不接受任意用户 URL；不绕过登录、付费墙、robots.txt 或访问验证。正文不可获取时明确返回失败原因，不用标题或摘要补写。每次抓取使用 `maxAge=0` 并关闭缓存存储。
 
 ---
 

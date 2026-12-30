@@ -51,8 +51,12 @@ import urllib.error
 from datetime import date as _date
 
 from page_metadata import enrich_results
+from firecrawl_article import fetch_firecrawl_article as _fetch_firecrawl_article
 from newsnow_hotlist import fetch_hot_news as _fetch_newsnow_hot_news
-from mediastack_news import fetch_mediastack_news as _fetch_mediastack_news
+from mediastack_news import (
+    fetch_mediastack_news as _fetch_mediastack_news,
+    get_recent_article as _get_recent_mediastack_article,
+)
 
 # ---- 兼容 mcp 1.x / 2.x ----
 # 1.x: from mcp.server.fastmcp import FastMCP
@@ -775,6 +779,72 @@ def search_international_news(keywords: str = "", countries: str = "",
     except Exception as exc:  # noqa: BLE001
         _log(f"  !! Mediastack error: {type(exc).__name__}: {exc}")
         return f"国际新闻查询失败：{exc}"
+
+
+@mcp.tool()
+def get_international_news_article(url: str, max_chars: int = 12000) -> str:
+    """读取最近一次国际新闻搜索结果中的原文正文。
+
+    用户追问某条国际新闻的具体内容、详细经过或要求展开讲述时调用。
+    必须使用 search_international_news 最近返回的原文链接，不得自行猜测 URL。
+    只提取公开可访问的网页正文；遇到付费墙、访问验证或提取失败时如实返回，
+    不绕过限制，也不得根据标题或摘要补写正文。
+
+    Args:
+        url: search_international_news 返回的原文链接。
+        max_chars: 正文最大字符数，1000-16000，默认 12000。
+    """
+    article = _get_recent_mediastack_article(url)
+    if not article:
+        return "无法读取：该链接不是本进程最近30分钟内国际新闻搜索返回的链接。请先重新搜索该新闻。"
+    max_chars = max(1000, min(int(max_chars or 12000), 16000))
+    _log(f"international_article: source={article.get('source', '')!r} max_chars={max_chars}")
+    result = _fetch_firecrawl_article(url, max_chars=max_chars)
+    status = result.get("fetch_status")
+    if status != "success":
+        messages = {
+            "not_configured": "未配置 FIRECRAWL_API_KEY。",
+            "unsafe_url": "原文链接未通过公网地址安全预检。",
+            "blocked": "原文网站拒绝访问或要求验证，未尝试绕过限制。",
+            "timeout": "Firecrawl 抓取超时。",
+            "too_large": "Firecrawl 返回内容超过安全读取大小限制。",
+            "content_unavailable": "网页已访问，但未能提取出足够的新闻正文。",
+            "api_auth_error": "Firecrawl API Key 无效或无权调用。",
+            "quota_exceeded": "Firecrawl API 额度不足。",
+            "rate_limited": "Firecrawl 请求过于频繁，请稍后再试。",
+            "api_error": "Firecrawl API 返回 HTTP 错误。",
+            "service_unavailable": "暂时无法连接 Firecrawl 服务。",
+            "invalid_response": "Firecrawl 返回内容无法解析。",
+            "scrape_failed": "Firecrawl 未能抓取该网页。",
+        }
+        reason = messages.get(status, "原文获取失败。")
+        _log(f"  -> article fetch status={status}")
+        return (
+            f"无法获取新闻正文：{reason}\n"
+            f"新闻标题：{article.get('title', '未提供')}\n"
+            f"媒体来源：{article.get('source', '未提供')}\n"
+            f"原文链接：{url}\n"
+            "请勿根据标题或摘要推测正文内容。"
+        )
+
+    lines = [
+        "国际新闻原文正文（从公开网页提取）",
+        f"搜索结果标题：{article.get('title', '未提供')}",
+        f"网页标题：{result.get('title') or '未提供'}",
+        f"媒体来源：{article.get('source', '未提供')}",
+        f"网页声明作者：{result.get('author') or '未提供'}",
+        f"网页声明发布时间：{result.get('published') or article.get('published') or '未提供'}",
+        f"原文链接：{result.get('final_url') or url}",
+        "",
+        result["text"],
+    ]
+    if result.get("truncated"):
+        lines.extend(["", f"正文较长，已截取前 {max_chars} 个字符。"])
+    _log(
+        f"  -> article extraction success chars={len(result['text'])} "
+        f"truncated={bool(result.get('truncated'))}"
+    )
+    return "\n".join(lines)
 
 
 

@@ -7,9 +7,46 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
+import time
 
 API_URL = "https://api.apilayer.net/mediastack/v1/news"
 DEFAULT_TIMEOUT = 15
+
+_RECENT_ARTICLES = {}
+_RECENT_ARTICLE_TTL = 1800
+
+
+def _remember_article(url, article):
+    now = time.time()
+    expired = [
+        key for key, value in _RECENT_ARTICLES.items()
+        if now - value["saved_at"] > _RECENT_ARTICLE_TTL
+    ]
+    for key in expired:
+        _RECENT_ARTICLES.pop(key, None)
+    _RECENT_ARTICLES[url] = {
+        "title": article.get("title", ""),
+        "source": article.get("source", ""),
+        "published": article.get("published_at", ""),
+        "saved_at": now,
+    }
+    while len(_RECENT_ARTICLES) > 100:
+        oldest = min(_RECENT_ARTICLES, key=lambda key: _RECENT_ARTICLES[key]["saved_at"])
+        _RECENT_ARTICLES.pop(oldest, None)
+
+
+def get_recent_article(url):
+    """Return metadata only for an exact URL returned by a recent Mediastack search."""
+    valid_url = _valid_article_url(url)
+    if not valid_url:
+        return None
+    article = _RECENT_ARTICLES.get(valid_url)
+    if not article:
+        return None
+    if time.time() - article["saved_at"] > _RECENT_ARTICLE_TTL:
+        _RECENT_ARTICLES.pop(valid_url, None)
+        return None
+    return {key: value for key, value in article.items() if key != "saved_at"}
 
 
 def _clean(value, max_length=500):
@@ -83,6 +120,8 @@ def _format_articles(payload):
         author = _clean(article.get("author"), 100)
         description = _clean(article.get("description"), 260)
         url = _valid_article_url(article.get("url"))
+        if url:
+            _remember_article(url, article)
 
         output.append(f"{index}. {title}")
         output.append(f"   媒体来源：{source}；发布时间：{published}")
