@@ -51,14 +51,15 @@ def fetch_firecrawl_article(url, max_chars=12000):
     )
     try:
         with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
-            status_code = int(response.status)
             raw = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
             return {"fetch_status": "too_large"}
         result = json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
+        if exc.code == 401:
             return {"fetch_status": "api_auth_error", "http_status": exc.code}
+        if exc.code == 403:
+            return {"fetch_status": "blocked", "http_status": exc.code}
         if exc.code == 402:
             return {"fetch_status": "quota_exceeded", "http_status": exc.code}
         if exc.code == 429:
