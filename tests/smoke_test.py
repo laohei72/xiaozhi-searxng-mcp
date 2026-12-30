@@ -50,6 +50,8 @@ def main():
     print("     已注册工具:", names)
     assert "web_search" in names, f"缺少 web_search，实际: {names}"
     assert "search_news" in names, f"缺少 search_news，实际: {names}"
+    assert "search_international_news" in names, f"缺少 search_international_news，实际: {names}"
+    assert "get_international_news_article" in names, f"缺少 get_international_news_article，实际: {names}"
     print("[2/10] 工具注册正确")
 
     # ---- Google 主力与国内备用路由 ----
