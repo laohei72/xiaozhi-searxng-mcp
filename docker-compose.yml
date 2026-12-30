@@ -65,6 +65,7 @@ services:
       SEARXNG_FALLBACK_LANGUAGE: ${SEARXNG_FALLBACK_LANGUAGE:-zh-CN}
       MEDIASTACK_ACCESS_KEY: ${MEDIASTACK_ACCESS_KEY:-}
       MEDIASTACK_TIMEOUT: ${MEDIASTACK_TIMEOUT:-15}
+      FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
       TZ: Asia/Shanghai
     volumes:
       # 子服务声明；只读挂载便于随时改而不用重建镜像
