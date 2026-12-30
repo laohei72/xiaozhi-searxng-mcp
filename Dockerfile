@@ -54,6 +54,7 @@ RUN useradd -m -u 10001 mcp && mkdir -p /data && chown mcp:mcp /data
 COPY --chown=mcp:mcp search_mcp/search_mcp.py /app/search_mcp/search_mcp.py
 COPY --chown=mcp:mcp search_mcp/page_metadata.py /app/search_mcp/page_metadata.py
 COPY --chown=mcp:mcp search_mcp/newsnow_hotlist.py /app/search_mcp/newsnow_hotlist.py
+COPY --chown=mcp:mcp search_mcp/mediastack_news.py /app/search_mcp/mediastack_news.py
 COPY --chown=mcp:mcp news_digest /app/news_digest
 COPY --chown=mcp:mcp bridge.py       /app/bridge.py
 COPY --chown=mcp:mcp entrypoint.sh   /app/entrypoint.sh
