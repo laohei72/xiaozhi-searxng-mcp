@@ -7,7 +7,10 @@ import os
 import urllib.error
 import urllib.request
 
-from page_metadata import _looks_like_access_challenge, _validate_target
+try:
+    from .page_metadata import _looks_like_access_challenge, _validate_target
+except ImportError:  # Running search_mcp.py directly inside the container.
+    from page_metadata import _looks_like_access_challenge, _validate_target
 
 API_URL = "https://api.firecrawl.dev/v2/scrape"
 REQUEST_TIMEOUT = 75
